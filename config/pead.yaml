@@ -1,6 +1,8 @@
 # Global PEAD settings (per-ticker config lives in config/pead/<SYM>.yaml).
 
-targets: [GOOG, MSFT, AMZN, NVDA, AVGO, MRVL, SKHY, MU, SNDK, TSM, ASML, LRCX, LITE, COHR, AXTI, FORM, TSLA, AAPL]  # monitor + scheduler operate on
+targets: [GOOG, MSFT, AMZN, NVDA, AVGO, MRVL, SKHY, MU, SNDK, TSM, ASML, LRCX, LITE, COHR, AXTI, FORM, TSLA, AAPL, ANT]  # monitor + scheduler operate on
+# 2026-11-26（用户）：加入 ANT（Anthropic，11-19 上市，L1 应用层）。首份财报与基线入库前基本面按“未覆盖”处理
+# （只允许持有或减仓），打分卡见 config/pead/ANT.yaml。
 # 上一轮：[ASML, TSM, NVDA]（AI 硬件上游三家）。本轮扩到全链 10 家：
 #   需求端云厂 GOOG/MSFT/AMZN → GPU 龙头 NVDA → 晶圆/HBM TSM/SKHY → 设备 ASML/KLAC/LRCX
 #   → 光互联 COHR。COHR/LRCX 当前以期权持有，但 PEAD 仍监控其正股财报事件。

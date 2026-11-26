@@ -81,15 +81,18 @@ layers:
           - raw_capability
     tickers:
       - {symbol: GOOG, note: Gemini（兼属L2）—— A/C 类已在 entities.yaml 归一到 GOOG}
+      # 本层未分 subgroup：定价机制的差异写在 note 里，层级分析师据此说明两者的可比性限制。
+      - {symbol: ANT, note: "Anthropic，2026-11-19 上市的纯模型公司：按收入增速与算力成本定价，与广告和云现金流支撑的 GOOG 定价机制不同，不能只凭名次比较两者"}
     # xAI 已于 2026-02 并入 SpaceX，后者 2026-05-20 递 S-1、以 SPCX 上市并出财报，
     # 所以它不再是「无票据」——已登记为 entities.yaml 的 SPCX 并进入 L2 各命题的证人表。
-    private: [OpenAI, Anthropic]             # 无票据，供 LLM 参考需求侧
+    private: [OpenAI]                        # 无票据，供 LLM 参考需求侧（Anthropic 已上市，见 tickers 的 ANT）
     structure_notes:
       Token经济: config/knowledge/Token经济.md
       资本开支链: config/knowledge/资本开支链.md   # 跨层共同因子（见 docs/archive/KNOWLEDGE.md）
     # 2026-08-18 人工新增。此前 docs/archive/KNOWLEDGE.md 写着「L1 不写」，理由是只有一只票、
     # cross_section._zscores 需要 ≥2 个样本——**理由本身没错，但它答的是另一个问题**。
     # 单样本确实让本层的截面 z 分恒为 0，所以这份笔记不改变任何权重；它有两个别的用途：
+    # （2026-11-26 起本层另有 ANT；它在首份财报的规范财务包入库前不进截面，上述情形不变。）
     #   ① `SectorContext.kb_criteria` 是**各层 structure_notes 的汇总**，sector_analyst
     #      读的是全部九份。L2–L6 的景气叙事最终都挂在「本层能不能把算力卖成链外收入」
     #      上，而此前那个前提**没有任何一份笔记写过**——它只存在于六份研报的散装叙述里。

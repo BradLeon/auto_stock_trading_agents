@@ -7,6 +7,7 @@ observation from the default series without deleting it.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -113,6 +114,54 @@ def reject(repository: Any, candidate_id: str, *, reviewer: str, note: str, at: 
         raise ValueError(f"disclosure_candidate_not_rejectable:{candidate['status']}")
     return repository.transition_evidence_candidate(
         candidate_id=candidate_id, to_status=target, reviewer=reviewer, note=note, at=at)
+
+
+def derive(repository: Any, documents: Any, base_candidate_id: str, *, reviewer: str, note: str,
+           quote: str, period_end: str, at: datetime | None = None) -> dict:
+    """A point-in-time value the filing states only as a change from a released one.
+
+    "was approximately $81 billion as of October 31, 2026, up $10 billion from September 30, 2026" gives September 30
+    as 81 − 10. Both operands and the date must be printed in one quote; the result waits for confirmation like any
+    other candidate and carries its arithmetic as the qualifier.
+    """
+    base = _candidate(repository, base_candidate_id)
+    if not reviewer.strip() or not note.strip():
+        raise ValueError("reviewer_and_note_required")
+    if base["status"] != "accepted":
+        raise ValueError(f"disclosure_derivation_base_not_released:{base['status']}")
+    raw = json.loads(base["raw_payload"])
+    document = pipeline.load_document(documents, raw["security"], document_id=base["document_id"])
+    if document["version_id"] != base["version_id"]:
+        raise ValueError("disclosure_document_version_changed")
+    _, metrics = pipeline.issuer_metrics(raw["security"], [base["metric_id"].removeprefix(pipeline.METRIC_PREFIX)])
+    if metrics[0].period_type != "instant":
+        raise ValueError("disclosure_derivation_needs_a_point_in_time_metric")
+    try:
+        end = date.fromisoformat(period_end)
+    except ValueError:
+        raise ValueError("disclosure_derivation_period_invalid") from None
+    sentence = pipeline.plain(quote)
+    found_at = document["text"].translate(pipeline._PLAIN).find(sentence) if sentence else -1
+    if found_at < 0:
+        raise ValueError("disclosure_derivation_quote_not_found")
+    scale, base_text = raw["scale"], raw["value_text"].lstrip("$").strip()
+    change = re.search(rf"\b(up|down)\s+\$\s?(\d+(?:\.\d+)?)\s*{scale}\s+from\s+"
+                       rf"{end.strftime('%B')} {end.day}, {end.year}", sentence, re.IGNORECASE)
+    if scale not in pipeline.SCALES or scale == "none" or not change \
+            or not re.search(rf"\$\s?{re.escape(base_text)}\s*{scale}", sentence, re.IGNORECASE):
+        raise ValueError("disclosure_derivation_operands_not_in_quote")
+    delta = float(change.group(2)) * pipeline.SCALES[scale]
+    value = base["value"] - delta if change.group(1).lower() == "up" else base["value"] + delta
+    sign = "−" if change.group(1).lower() == "up" else "+"
+    checked = {
+        "value": value, "reasons": [], "quote": sentence, "char_start": found_at,
+        "char_end": found_at + len(sentence), "period_end": end.isoformat(), "period_basis": "instant", "bucket": "",
+        "value_text": change.group(2), "scale": scale, "column_index": -1, "scale_quote": "", "period_quote": "",
+        "header_quote": "", "qualifier": f"derived: {base_text} {sign} {change.group(2)} {scale}",
+    }
+    new_id = pipeline.save_candidate(repository, document, metrics[0], checked, extraction_id=raw["extraction_id"],
+                                     method="manual_derivation", now=at)
+    return repository.evidence_candidate(new_id) or {}
 
 
 def correct(repository: Any, documents: Any, candidate_id: str, *, reviewer: str, note: str,

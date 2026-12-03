@@ -155,6 +155,26 @@ def test_chart_caption_values_are_never_read_numerically():
     assert "chart" in report["per_page"][0]["chart_reading_note"]
 
 
+HALF_YEAR_PAGE = ('<h2 id="revenue">Revenue</h2><p>The IPO prospectus reported $16.3B in recognized revenue in the '
+                  'first half of 2026, up from $1.2B a year earlier. Anthropic generated $4.6B in revenue in 2025.</p>')
+PART_YEAR_PAGE = ('<h2 id="revenue">Revenue</h2><p>Anthropic reported $16.8B in recognized revenue in 2026. '
+                  'Anthropic generated $4.6B in revenue in 2025.</p>')
+
+
+def test_a_half_year_figure_is_not_the_year():
+    candidates, _ = parse_sacra_page(HALF_YEAR_PAGE, page=ANTHROPIC_PAGE)
+    six_months = [item for item in candidates if item.value == 16_300_000_000.0]
+    assert six_months and all("half_year_figure_not_annual" in item.diagnostics for item in six_months)
+
+
+def test_realized_revenue_of_an_unfinished_year_is_never_stored(tmp_path):
+    for page in SACRA_PAGES:
+        (tmp_path / f"sacra_{page['slug']}_public_profile.html").write_text(PART_YEAR_PAGE, encoding="utf-8")
+    batch = SacraPublicCompanyProfilesAdapter(fixture_dir=tmp_path, clock=lambda: NOW).fetch(
+        FetchRequest(source_id="sacra_public_company_profiles", dataset_id="frontier_ai_labs_revenue"))
+    assert {record.period for record in batch.records} == {"2025"}
+
+
 def test_revenue_section_missing_is_a_parse_failure_not_silence():
     _, report = parse_sacra_page("<html><body><h2>Overview</h2></body></html>",
                                  page=OPENAI_PAGE)

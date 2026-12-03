@@ -696,6 +696,9 @@ def build_candidate(*, match_literal: str, match_start: int, before: str, after:
         # "from $5.7B in Q1 to $6.7B in Q2" are quarterly figures. Read as the year they collide in one annual cell
         # (the quality gate quarantined the second one every run) and, worse, a quarter would be stored as a year.
         reasons.append("quarterly_figure_not_annual")
+    if period_basis == "annual" and re.search(r"\b(?:first|second)[- ]half\b|\bH[12]\b|\b[12]H\b", after[:64], re.I):
+        # "$16.3B in recognized revenue in the first half of 2026" is six months, not the year 2026.
+        reasons.append("half_year_figure_not_annual")
     identity = classify_identity(window, row_type=row_type)
     metric_id = classify_metric(
         window, period_basis=period_basis, row_type=row_type,
@@ -1455,13 +1458,16 @@ class SacraPublicCompanyProfilesAdapter:
             per_page = next(iter(report.get("per_page") or []), {})
             diagnostics.extend(report.get("diagnostics") or [])
             for candidate in page_candidates:
-                if candidate.accepted:
+                # Realized revenue of a year that has not ended cannot exist: it is a part year read as the year.
+                unfinished = (candidate.period_basis == "annual" and candidate.metric_id == METRIC_TRAILING_REVENUE
+                              and candidate.period_end > fetched_at.date().isoformat())
+                if candidate.accepted and not unfinished:
                     records.append(candidate.as_native_record())
                 else:
                     rejected.append({
                         "entity_id": candidate.entity_id, "period": candidate.period,
                         "value": candidate.value, "slice_key": candidate.slice_key,
-                        "reason_codes": list(candidate.diagnostics),
+                        "reason_codes": [*candidate.diagnostics, *(["realized_year_not_finished"] if unfinished else [])],
                         "raw_quote": candidate.raw_quote[:200]})
             admitted, quarantined = partition_admissible_records(records)
             if quarantined:

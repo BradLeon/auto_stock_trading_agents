@@ -3251,6 +3251,7 @@ def main(argv: list[str] | None = None) -> int:
             "disclosure-confirm",
             "disclosure-reject",
             "disclosure-correct",
+            "disclosure-derive",
             "disclosure-series",
             "disclosure-derived",
             "model-release-candidates",
@@ -3385,7 +3386,7 @@ def main(argv: list[str] | None = None) -> int:
     data.add_argument("--note", default="", help="disclosure-reject/correct: 理由；confirm 可选")
     data.add_argument("--basis-note", default="", help="disclosure-confirm: 记录口径变化")
     data.add_argument("--set", dest="changes", action="append", default=[],
-                      help="disclosure-correct: 字段=值，例如 period_end=2026-09-30，可重复")
+                      help="disclosure-correct/derive: 字段=值，例如 period_end=2026-09-30，可重复")
     data.add_argument("--lookback-days", type=int, default=7,
                       help="evidence-observe: 向前查找最近一次已发布财报的天数（日常 7，补抽 60）")
     data.add_argument("--dry-run", action="store_true",
@@ -3897,7 +3898,7 @@ def main(argv: list[str] | None = None) -> int:
         } or (args.action == "release-check" and args.ingest_new)
         persistent_write = persistent_write or args.action == "chain-source-collect"
         persistent_write = persistent_write or args.action in {
-            "disclosure-confirm", "disclosure-reject", "disclosure-correct"} or (
+            "disclosure-confirm", "disclosure-reject", "disclosure-correct", "disclosure-derive"} or (
             args.action == "disclosure-extract" and not args.dry_run)
         persistent_write = persistent_write or (
             args.action in {"evidence-observe", "macro-news-collect", "article-evidence-observe"}

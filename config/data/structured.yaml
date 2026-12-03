@@ -117,7 +117,7 @@ frontier_ai_capability_registry:
   benchmarks:
     livebench: {method_version: v1, b_eligible: false}
     automationbench_aa: {label: AutomationBench-AA, method_version: aa-v1, b_eligible: false, event_ledger: true}
-    terminal_bench_4: {method_version: 4.0, b_eligible: true}
+    terminal_bench_4: {method_version: 4.1, b_eligible: true}
     terminal_bench_science_01: {method_version: 0.1, b_eligible: true}
     scicode: {method_version: v1, b_eligible: true}
     critpt: {method_version: v1, b_eligible: true}

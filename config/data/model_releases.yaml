@@ -76,7 +76,7 @@ releases:
     announcement_url: https://www.anthropic.com/claude-fable-and-mythos-5-2
     status: confirmed
     registered_at: 2026-11-27T07:31:33Z
-    source_aliases: [claude-fable-5-2]
+    source_aliases: [claude-fable-5-2, fable-5.2]
   # 日期取全面开放日；10-28 首次公布时只限量开放给网络安全防御方。
   # 11-18 发布的 Gemini 4 Neon 官方定位在 Carbon 与 Hydrogen 之间，不作旗舰。
   - lab_id: GOOGLE

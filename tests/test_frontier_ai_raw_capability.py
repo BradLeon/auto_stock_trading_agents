@@ -118,6 +118,15 @@ def test_terminal_bench_reads_version_4_1_and_does_not_keep_4_0_alongside():
     assert (row["method_version"], row["task_set"]) == ("4.1", "terminal-bench-4.1")
 
 
+def test_terminal_bench_board_name_resolves_to_the_registered_fable_5_2():
+    """The 4.1 board writes "Fable 5.2" without the "Claude" prefix; the flagship cell stayed empty without it."""
+    from ats.data.model_releases import ModelReleaseRegistry
+
+    registry = ModelReleaseRegistry.load(Path(__file__).resolve().parents[1] / "config" / "data" / "model_releases.yaml")
+    release = registry.resolve("ANTHROPIC", ("fable-5.2",))
+    assert release is not None and release.model_id == "claude-fable-5.2"
+
+
 def test_osworld_strict_variant_can_enter_b_while_partial_stays_a_only():
     payload = {
         "models": [{"lab_id": "OPENAI", "model_id": "gpt-6-astra", "display_name": "GPT-6 Astra"}],

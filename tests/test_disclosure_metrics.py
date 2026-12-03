@@ -276,6 +276,39 @@ def test_incomplete_candidates_cannot_be_confirmed_and_corrections_keep_history(
     assert product.series(repo, "ANT", metric="rpo.total")[0]["basis_note"] == "首次发布"
 
 
+RUN_RATE = ("Our Run-Rate Revenue was approximately $81 billion as of October 31, 2026, "
+            "up $10 billion from September 30, 2026.")
+
+
+def test_a_change_stated_by_the_filing_derives_the_earlier_point_and_still_needs_confirmation(tmp_path, repo,
+                                                                                              monkeypatch):
+    monkeypatch.setenv("ATS_DOCS_ROOT", str(tmp_path / "documents"))
+    documents = PlatformUnstructuredRepository(tmp_path / "run_rate.sqlite", writable=True)
+    path = tmp_path / "424B4.html"
+    path.write_text(_html("424B4", "", f"{_body()} {RUN_RATE}"), encoding="utf-8")
+    assert registration.ingest_file("ANT", "424B4", path, filing_date="2026-11-19", store=documents,
+                                    now=NOW)["status"] == "succeeded"
+    reading = _reading(
+        quote="Our Run-Rate Revenue was approximately $81 billion as of October 31, 2026", value_text="81",
+        scale="billion", period_end="2026-10-31", period_basis="instant")
+    base = _candidate_of(_run(repo, documents, "424B4", _Model({"revenue.run_rate": [reading]}), ["revenue.run_rate"]))
+    arguments = {"reviewer": "owner", "note": "81 − 10", "quote": RUN_RATE, "period_end": "2026-09-30", "at": NOW}
+    with pytest.raises(ValueError, match="disclosure_derivation_base_not_released"):
+        review.derive(repo, documents, base, **arguments)
+    review.confirm(repo, base, reviewer="owner", at=NOW)
+    for bad in ({"period_end": "2026-08-31"}, {"quote": "up $10 billion from September 30, 2026"}):
+        with pytest.raises(ValueError, match="disclosure_derivation_operands_not_in_quote"):
+            review.derive(repo, documents, base, **(arguments | bad))
+    derived = review.derive(repo, documents, base, **arguments)
+    assert (derived["value"], derived["period"], derived["status"]) == (71_000_000_000, "2026-09-30", "needs_evidence")
+    assert json.loads(derived["raw_payload"])["qualifier"] == "derived: 81 − 10 billion"
+    assert [row["period"] for row in product.series(repo, "ANT", metric="revenue.run_rate")] == ["2026-10-31"]
+    review.confirm(repo, derived["candidate_id"], reviewer="owner", at=NOW)
+    series = {row["period"]: row["value"] for row in product.series(repo, "ANT", metric="revenue.run_rate")}
+    assert series == {"2026-09-30": 71_000_000_000, "2026-10-31": 81_000_000_000}
+    documents.close()
+
+
 def test_two_values_from_one_filing_cannot_both_be_released(repo, documents):
     other = _reading(quote="remaining performance obligations amounted to $13.8 billion", value_text="13.8",
                      scale="billion", period_end="2026-09-30", period_basis="instant",

@@ -6,8 +6,8 @@ from datetime import datetime
 from typing import Any
 
 ACTIONS = ("disclosure-extract", "disclosure-candidates", "disclosure-confirm", "disclosure-reject",
-           "disclosure-correct", "disclosure-series", "disclosure-derived")
-WRITES = ("disclosure-extract", "disclosure-confirm", "disclosure-reject", "disclosure-correct")
+           "disclosure-correct", "disclosure-derive", "disclosure-series", "disclosure-derived")
+WRITES = ("disclosure-extract", "disclosure-confirm", "disclosure-reject", "disclosure-correct", "disclosure-derive")
 CORRECTABLE = ("value_text", "scale", "scale_quote", "period_end", "period_basis", "quote", "period_quote",
                "header_quote", "column_index", "bucket", "qualifier")
 _STATES = {"needs_evidence": "待确认", "accepted": "已发布", "rejected": "已驳回", "superseded": "已撤回"}
@@ -157,6 +157,20 @@ def run(action: str, *, entity: str, form: str = "", metric: str = "", status: s
                         documents.close()
                     result = {"status": "succeeded", "candidate_id": row["candidate_id"], "value": row["value"],
                               "period": row["period"], "reasons": json.loads(row["reason_codes_json"])}
+                elif action == "disclosure-derive":
+                    if len(ids) != 1:
+                        raise ValueError("disclosure-derive 一次只从一个已发布候选推算")
+                    changes = dict(item.split("=", 1) for item in settings_changes or [] if "=" in item)
+                    if set(changes) != {"quote", "period_end"}:
+                        raise ValueError("disclosure-derive 需要且只需要 --set quote=原文整句 和 --set period_end=日期")
+                    documents = get_platform_unstructured_repository()
+                    try:
+                        row = disclosure_review.derive(repository, documents, ids[0], reviewer=reviewer, note=note,
+                                                       **changes)
+                    finally:
+                        documents.close()
+                    result = {"status": "succeeded", "candidate_id": row["candidate_id"], "value": row["value"],
+                              "period": row["period"], "next": "disclosure-confirm"}
                 else:
                     done = []
                     for candidate_id in ids:

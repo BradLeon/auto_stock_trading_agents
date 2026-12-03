@@ -70,7 +70,7 @@ PUBLIC_ROUTES = {
         # coverage route.
         "transport": "harbor_leaderboard_api",
         "url": f"{HARBOR_SUPABASE_URL}/functions/v1/leaderboard-read",
-        "body": {"package": "terminal-bench/terminal-bench", "name": "4-0-0"},
+        "body": {"package": "terminal-bench/terminal-bench", "name": "4-1-0"},
         "repo": "https://github.com/harbor-framework/terminal-bench/tree/main/leaderboard/submissions",
     },
     "terminal_bench_science_01": {
@@ -155,9 +155,9 @@ BENCHMARK_METHODS: dict[str, dict[str, Any]] = {
                             "value_range": [0, 100], "score_semantics": "partial task objective share; guardrail violation scores zero",
                             "b_eligible": False, "comparability_group": "automationbench_aa/v1",
                             "event_ledger": True, "measurement_scope": "model_agent_stack_capability"},
-    "terminal_bench_4": {"label": "Terminal-Bench 4.0", "method_version": "4.0", "direction": "agentic coding in terminal",
+    "terminal_bench_4": {"label": "Terminal-Bench 4.1", "method_version": "4.1", "direction": "agentic coding in terminal",
                           "value_range": [0, 100], "score_semantics": "strict pass@1 percent",
-                          "b_eligible": True, "comparability_group": "terminal_bench/4.0"},
+                          "b_eligible": True, "comparability_group": "terminal_bench/4.1"},
     "terminal_bench_science_01": {"label": "Terminal-Bench-Science 0.1", "method_version": "0.1", "direction": "scientific terminal tasks",
                                    "value_range": [0, 100], "score_semantics": "strict pass@1 percent",
                                    "b_eligible": True, "comparability_group": "terminal_bench_science/0.1"},
@@ -501,7 +501,7 @@ def _parse_terminal_submission(obj: dict[str, Any], *, source_url: str, fetched_
             "harness": (metadata.get("agent_display") or {}).get("label", ""),
             "reasoning_effort": metadata.get("reasoning_effort") or (obj.get("source_filter") or {}).get("reasoning_effort", "default"),
             "cost": _published_cost(metrics.get("total_cost_usd"), "full_evaluation"),
-            "method_version": "4.0", "task_set": "terminal-bench-4.0"}
+            "method_version": "4.1", "task_set": "terminal-bench-4.1"}
 
 
 def _walk_dicts(value: Any) -> list[dict[str, Any]]:

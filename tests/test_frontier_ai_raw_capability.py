@@ -102,6 +102,22 @@ def test_harbor_terminal_row_preserves_best_config_evidence_and_confidence():
     assert row["source_transport"] == "harbor_leaderboard_api"
 
 
+def test_terminal_bench_reads_version_4_1_and_does_not_keep_4_0_alongside():
+    """ant-data-onboarding 13.4: 4.1 replaces 4.0; the Hub's own page maps 4.1 to the leaderboard name 4-1-0."""
+    from ats.data.sources.frontier_ai_capability import BENCHMARK_METHODS, PUBLIC_ROUTES
+
+    route = PUBLIC_ROUTES["terminal_bench_4"]
+    assert route["body"] == {"package": "terminal-bench/terminal-bench", "name": "4-1-0"}
+    method = BENCHMARK_METHODS["terminal_bench_4"]
+    assert (method["label"], method["method_version"], method["comparability_group"]) == (
+        "Terminal-Bench 4.1", "4.1", "terminal_bench/4.1")
+    row = _parse_terminal_submission(
+        {"metadata": {"model_display": {"label": "Fable 5.2"}, "model_org": {"label": "Anthropic"},
+                      "reasoning_effort": "max"}, "metrics": {"accuracy": 65.8}},
+        source_url="https://example.test/functions/v1/leaderboard-read", fetched_date="2026-12-02")
+    assert (row["method_version"], row["task_set"]) == ("4.1", "terminal-bench-4.1")
+
+
 def test_osworld_strict_variant_can_enter_b_while_partial_stays_a_only():
     payload = {
         "models": [{"lab_id": "OPENAI", "model_id": "gpt-6-astra", "display_name": "GPT-6 Astra"}],

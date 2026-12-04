@@ -1301,3 +1301,95 @@ Sacra 错误行撤回（2026-12-03）：用户自行执行改状态命令，影�
 - 相关测试 145 项加 70 项通过，1 项跳过。
 - 用新代码对线上页面做一次只读发现（不写库）：TickerTrends 得到 9 个候选，没有单篇失败；两个来源的数据期都是 2026-10。
 - 看板上的旧值要到下一次来源检查后才会更新。
+
+### 14.6 读取时计算跟随上游（2026-12-04，部分完成）
+
+脚本与结果：`var/review/ant-task14-20261204/read_time_replay.py`，对生产库只读回放。
+
+| 项 | 上游更新 | 上游失败或缺数据 |
+| --- | --- | --- |
+| 派生比率 | `as_of` 11-25（发布前）返回空；现在读出 RPO 覆盖率 0.1464、宣传与 GAAP 差距 31.76 亿美元（期间 09-30） | 缺输入的比率为 `not_computable` 并列出缺哪一项（`tests/test_disclosure_ratios.py`） |
+| 估算花费份额 | `as_of` 11-28 的最新一周是 11-16；12-03 排行采集后最新一周是 11-23 | 价格缺口超限时该周为“无价格数据”，不回填（`tests/test_openrouter_pricing.py`） |
+
+相关测试 53 项通过。**未完成**：价格从 11-27 开始采集，还没有任何一周有估算值。首个估算周是 11-30 至 12-06，预计 12-10 排行采集后可读；届时核对读数前移，再勾选 14.6。
+
+### 14.7 故障注入（2026-12-04）
+
+对象：`getdeploying_gpu_prices_weekly_ingest`。
+
+做法与原计划不同：采集器的下载地址写在代码里，改配置地址不会生效。改为只让一次手动运行的进程访问不到 `getdeploying.com`（`var/review/ant-task14-20261204/fault_sitecustomize.py`），仓库代码与配置未改。
+
+| 核对项 | 结果 |
+| --- | --- |
+| 失败记录 | 15:24 运行 `failed`；采集记录 `unreachable`，`getdeploying_unreachable:fault_injection_14_7_unreachable` |
+| 数据不受影响 | 失败后仍是 877 行，未写入 |
+| 看板 | 标黄“最近一次运行失败”，出现在页面顶部的异常列表（`sources_after_failure.html`） |
+| 飞书推送 | 状态变化 1 条推送成功（`changes: 1`） |
+| 当日日报 | 同一次触发发出日报（当天首次触发），过去 24 小时“失败 1”，需处理列表含本任务 |
+| 恢复 | 15:25 不带开关再跑，`succeeded`，发布 16 行；回到绿色并推送恢复 1 条（`sources_after_recovery.html`） |
+| 其他任务 | 注入前后非绿任务都是原有 4 个：`company_financials_weekly.SKHY`、`factset_month_end_ingest`、`tw_ic_exports_monthly`、`us_census_btos_weekly` |
+
+背景：机器当天 15:00 重启，08:00 之后没有定时刷新，所以当天日报由这次手动触发带出。
+
+### 14.4 例行运行实测（2026-12-04，ANT 启用前的部分）
+
+12-04 的定时触发在 16:22（北京时间）开始、17:18 结束，到期 91 项，实际执行 53 项：成功 31、无新数据 22、失败 0。下表是清单里每个任务最近一次由 launchd 触发的运行（`claimed_at` 为 UTC）。
+
+| 任务名 | 窗口 | claimed_at | 状态 | 原因 |
+| --- | --- | --- | --- | --- |
+| epoch_capabilities_index_p7d_ingest | 12-04 | 12-04 08:22 | succeeded | |
+| artificial_analysis_indices_p7d_ingest | 12-04 | 12-04 08:22 | succeeded | |
+| getdeploying_gpu_prices_weekly_ingest | 12-01 | 12-01 08:50 | succeeded | |
+| openrouter_pricing_p1d_ingest | 12-04 | 12-04 08:22 | succeeded | |
+| openrouter_rankings_p7d_ingest | 12-03 | 12-03 08:42 | succeeded | |
+| frontier_ai_capability_model_discovery_p7d | 12-04 | 12-04 08:22 | succeeded | |
+| frontier_ai_capability_benchmark_probe_p7d | 12-04 | 12-04 08:22 | no_change | |
+| frontier_ai_capability_official_release_probe_p7d | 12-04 | 12-04 08:22 | succeeded | |
+| frontier_ai_capability_full_audit_p7d | 12-04 | 12-04 08:22 | no_change | |
+| frontier_ai_labs_revenue_p7d_refresh | 12-04 | 12-04 08:22 | succeeded | partial_rows_held_back |
+| ramp_ai_index_fred_weekly | 11-27 | 11-27 09:13 | no_change | upstream_no_change |
+| ramp_ai_index_p10d_probe | 12-03 | 12-03 07:32 | no_change | upstream_no_change |
+| defeatbeta_sec_index_daily | 12-04 | 12-04 08:22 | succeeded | index_metadata_only |
+| sec_edgar_discovery_morning | 12-04 | 12-03 22:55 | no_change | |
+| sec_edgar_discovery_evening | 12-03 | 12-03 10:48 | no_change | |
+| sec_official_body_morning | 12-04 | 12-03 22:55 | succeeded | partial_budget_deferred |
+| sec_official_body_daily | 12-03 | 12-03 10:48 | succeeded | partial_budget_deferred |
+
+`ramp_ai_index_fred_weekly` 的 12-04 窗口是 08:25 UTC，晚于本轮开始时间，下一轮才运行。
+
+修复后的首次生产运行（`frontier_ai_labs_revenue_p7d_refresh`）：
+
+- TickerTrends：发现 45 行，新增 6，未变 39，没有单篇失败。
+- Sacra：发现 8 行全部未变；另有 1/9 个候选被质量门挡下（`partial`，该行本次未查）。没有新的 2026 年度行，库里最后一次是 10-30（已隔离）。
+- 两个来源的数据期都是 2026-10。
+
+TickerTrends 新增的 6 行（原文摘录供抽查）：
+
+| 实体、指标 | 期间 | 值（亿美元） | 身份 / 状态 | 原文 |
+| --- | --- | --- | --- | --- |
+| Anthropic 年化收入 | 2026-10 | 800 | third_party_estimate | "The Journal's reporting provides an external reference point for our October tracking, placing Anthropic above the same $80 billion threshold captured by TickerTrends." |
+| Anthropic 年化收入 | 2026-10 | 800 | media_reported（WSJ） | "Anthropic's annualized revenue run rate topped $80 billion at the end of October, up from the previous month, according to The Wall Street Journal…" |
+| Anthropic 年化收入 | 10-30 | 823.3 | third_party_estimate | "TickerTrends tracked Anthropic's company-wide annualized revenue run rate at $82.33 billion as of October 30, 2026…" |
+| Anthropic 过去期间收入 | 2026-Q3 | 168 | media_reported（FT），conflict | "Anthropic generated $16.8 billion in Q3 revenue, according to the Financial Times…" |
+| OpenAI 年化收入 | 08-27 | 445 | third_party_estimate | "…from $44.50B on August 27 to $50.44B on September 24." |
+| OpenAI 年化收入 | 09-24 | 504.4 | third_party_estimate | 同上句 |
+
+待用户判断：前两行原文是"超过 800 亿"，入库为 800 的点值；第一行引用的是 WSJ 的门槛，却记为 TickerTrends 自己的估计。本次未改数据。Q3 的 conflict 来自与 Sacra 的 169.56 亿美元不一致。
+
+同轮的只读核对：
+
+- Terminal-Bench 4.1：本轮新增 1 行（GLM-5.4，44.24，12-02，Claude Code），没有新增 4.0 行。
+- Epoch：264 行。与 11-27 相比中位变动 0.06%、最大 3.2%。Fable 5.2 173.4→172.87，GPT-6.2 Astra 172.82→171.38，Gemini 4 Carbon 169.68→168.89，Opus 5.5 168.67→168.27。
+- AA 指数：1461 行。与 11-27 相比各指数中位变动约 0.6%–0.7%，个别序列最大 20%。
+- `us_census_btos_weekly`（不属于本 change，此前为红）本轮成功。
+
+### 14.5 看板状态对账（2026-12-04，ANT 启用前的部分）
+
+页面快照 `var/review/ant-task14-20261204/sources_after_scheduled_run.html`（17:22 前后读取），脚本 `dashboard_reconcile.py`。
+
+- 清单里 17 个任务的"最近尝试""最近正常运行""上次拿到新数据"三个时间与账本逐项一致。
+- "数据最新"：`defeatbeta_sec_index_daily` 与两个 SEC 发现任务显示"未登记"，没有用运行时间代替；其余 14 个任务显示入库或发布时间。
+- 17 个任务全部为绿色。全页非绿的是原有项：`company_financials_weekly.SKHY`、`factset_month_end_ingest`（红），`tw_ic_exports_monthly`（黄）。
+- 实验室收入的数据期显示 2026-10（修复前为 2030）。
+
+**14.4、14.5 暂不勾选**：随可交易名单生效的 ANT 任务（一致预期、公司财务、SEC 发现与正文等）要在 16.2 启用后验收。

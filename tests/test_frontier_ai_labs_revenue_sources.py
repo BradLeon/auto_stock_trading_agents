@@ -569,3 +569,22 @@ def test_quarterly_figures_are_excluded_not_stored_as_the_year():
     quarterly = [c for c in candidates if c.value in (5.7e9, 6.7e9)]
     assert quarterly and all(not c.accepted for c in quarterly)
     assert all("quarterly_figure_not_annual" in c.diagnostics for c in quarterly)
+
+
+def test_the_reported_data_period_ignores_forecasts_and_part_years():
+    from types import SimpleNamespace
+
+    from ats.data.sources.frontier_ai_labs_revenue import (METRIC_FORWARD_PROJECTION, METRIC_TRAILING_REVENUE,
+                                                           latest_observed_period)
+
+    def row(period, start, end, metric="ai.frontier_lab.run_rate", basis="calendar_month", accepted=True):
+        return SimpleNamespace(period=period, period_start=start, period_end=end, metric_id=metric,
+                               period_basis=basis, accepted=accepted)
+
+    rows = [row("2030", "2030-01-01", "2030-12-31", METRIC_FORWARD_PROJECTION, "annual"),
+            row("2026", "2026-01-01", "2026-12-31", METRIC_TRAILING_REVENUE, "annual"),
+            row("2026-Q3", "2026-07-01", "2026-09-30", METRIC_TRAILING_REVENUE, "quarter"),
+            row("2026-10", "2026-10-01", "2026-10-31"),
+            row("2026-11", "2026-11-01", "2026-11-30", accepted=False)]
+    assert latest_observed_period(rows, "2026-12-04") == "2026-10"      # not "2026-Q3", which sorts higher as text
+    assert latest_observed_period([], "2026-12-04") == ""

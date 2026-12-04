@@ -662,6 +662,18 @@ def _failed_routes(rows: list[tuple]) -> list[str]:
     return sorted({name for row in rows for name in _ROUTE_FAILED.findall(str(row[3] or ""))})
 
 
+def _lost_group_sources(packet: dict[str, Any]) -> list[str]:
+    """Sources of a group release check that gave nothing, while the command as a whole still reports data.
+
+    2026-12-04: TickerTrends failed four weeks running inside `frontier_ai_labs_revenue` while Sacra succeeded,
+    and the job read as normal.
+    """
+    from .pipelines.structured.discovery import FAILED_DISCOVERY_STATUSES
+
+    return sorted({str(item.get("source_id") or "") for item in packet.get("sources") or []
+                   if isinstance(item, dict) and item.get("status") in FAILED_DISCOVERY_STATUSES} - {""})
+
+
 def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = False,
              only_job: str = "", data_db: Path | None = None,
              manual: bool = False) -> list[dict[str, Any]]:
@@ -837,6 +849,14 @@ def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = 
                 status, reason = "no_change", "upstream_no_change"
             else:
                 status, reason = "succeeded", ""
+            # A group check hides a dead source behind the others: name it the way lost routes are named, so the
+            # dashboard turns yellow (red from the second run) and the alert says which source.
+            if status in {"succeeded", "no_change"} and action == "release-check" and len(job.sources) > 1:
+                lost = _lost_group_sources(packet)
+                if lost:
+                    if reason.startswith(PARTIAL_ROUTE_REASON):
+                        lost = sorted(set(lost) | set(reason[len(PARTIAL_ROUTE_REASON):].split(",")))
+                    reason = PARTIAL_ROUTE_REASON + ",".join(lost)
         except subprocess.TimeoutExpired:
             code, output_hash, refs = None, "", {"runs": [], "checks": [], "raw": [], "admission": [], "published": []}
             status, reason = "failed", "command_timeout"

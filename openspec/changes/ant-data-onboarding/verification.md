@@ -1231,3 +1231,73 @@ Sacra 错误行撤回（2026-12-03）：用户自行执行改状态命令，影�
 
 - 以招股书抽取为来源的 12 项没有定时任务。首份 10-Q（约 2027-02）后要先有 ANT 的 SEC 例行采集（16.2 启用后），再跑抽取（调模型）并人工确认。
 - 12-04 是 4.1 评测探测、AA、Epoch 与 Sacra 的下一个定时窗口，需只读核对；其中 4.1 与 Sacra 是合并后的首次定时采集。
+
+## 14. 纳入例行刷新与运维看板
+
+### 14.1 任务清单（2026-12-04 起草，同日用户确认）
+
+时间为 UTC，SEC 两个班次为台北时间。“最近运行”“数据最新时间”是 12-04 08:10（北京时间）的读数，早于当天的周任务。
+
+| 任务名 | 规范来源标识 | 频率 | SLO（天） | 上游 | 最近运行 | 看板数据最新时间 |
+| --- | --- | --- | --- | --- | --- | --- |
+| epoch_capabilities_index_p7d_ingest | epoch_capabilities_index | 每 7 天 07:40 | 10 | Epoch 公开数据文件 | 11-27 成功 | 入库 11-27 |
+| artificial_analysis_indices_p7d_ingest | artificial_analysis_indices | 每 7 天 07:50 | 10 | AA 免费接口 | 11-27 成功 | 入库 11-27 |
+| getdeploying_gpu_prices_weekly_ingest | getdeploying_gpu_prices | 周二 08:10 | 10 | GetDeploying 周度文件 | 12-01 成功 | 入库 12-01 |
+| openrouter_pricing_p1d_ingest | openrouter_pricing | 每天 07:45 | 2 | OpenRouter 模型清单 | 12-03 成功 | 入库 12-03 |
+| openrouter_rankings_p7d_ingest | openrouter_rankings | 每 7 天 08:00 | 10 | OpenRouter 排行 | 12-03 成功 | 入库 12-03 |
+| frontier_ai_capability_model_discovery_p7d | frontier_ai_capability | 每 7 天 07:20 | 10 | 第三方榜单 | 11-27 无新数据 | 入库 12-03（手动） |
+| frontier_ai_capability_benchmark_probe_p7d | frontier_ai_capability | 每 7 天 07:25 | 10 | 第三方榜单 | 11-27 无新数据 | 同上 |
+| frontier_ai_capability_official_release_probe_p7d | frontier_ai_capability_official_lab | 每 7 天 07:27 | 10 | 实验室模型卡 | 11-27 成功 | 入库 11-27 |
+| frontier_ai_capability_full_audit_p7d | frontier_ai_capability | 每 7 天 07:35 | 10 | 同上榜单 | 11-27 无新数据 | 入库 12-03 |
+| frontier_ai_labs_revenue_p7d_refresh | sacra_public_company_profiles、tickertrends_public_research | 每 7 天 07:50 | 10 | Sacra、TickerTrends | 11-27 成功（部分行暂缓） | 入库 11-13，数据期显示 2030（见下） |
+| ramp_ai_index_fred_weekly | ramp_ai_index_fred | 周五 08:25 | 10 | FRED | 11-27 无新数据 | 入库 11-12 |
+| ramp_ai_index_p10d_probe | ramp_ai_index | 每 10 天 07:30 | 35 | Ramp 网页 | 12-03 无新数据 | 入库 11-24 |
+| defeatbeta_sec_index_daily | defeatbeta_sec_filing_index | 每天 08:00 | 3 | DefeatBeta 索引 | 12-03 无新数据 | 未登记 |
+| sec_edgar_discovery_morning / evening | sec_edgar_submissions_index | 06:00、18:00（台北） | 3 | EDGAR，仅财报日前 3 天到后 1 天的公司 | 12-04 无新数据 | 未登记 |
+| sec_official_body_morning / daily | sec_edgar_filing_body | 06:00、18:00（台北） | 3 | 上述索引 | 12-04 成功（预算顺延） | 发布 12-01 |
+
+随 ANT 启用（16.2）才会展开的任务：`consensus_daily:ANT`、`company_financials_sec_daily:ANT`、`company_financials_weekly:ANT`；ANT 的财报日历与 SEC 发现也在启用后才覆盖。按任务 14 的顺序约束，启用后验收。
+
+不设定时任务的计算与操作（第 1–3 项与任务 14 原文不一致；用户 2026-12-04 按建议确认，任务 14.1、14.6 的表述已改）：
+
+| 项 | 现在怎么运行 | 说明 |
+| --- | --- | --- |
+| 披露指标抽取 | 手动 `disclosure-extract`，人工确认后发布 | 调用模型；首份 10-Q 约 2027-02 |
+| 派生比率 | 读取时重算（design D13） | 没有任务行，看板上没有单独的数据最新时间 |
+| 估算花费份额 | 读取时计算 | 同上；看板只能看两个上游任务 |
+| 发布候选 | 读取时计算 | 任务原文已写明不设任务 |
+| 时点值推算 `disclosure-derive` | 手动 | 操作员动作 |
+| 注册文件补采、本地文件入库 | 一次性 | 不进例行 |
+
+### 14.2 登记与调度配置（2026-12-04 只读核对）
+
+- `ats data config` 退出码 0，catalog 校验 `valid=True`。
+- `python -m ats.data.refresh validate` 通过。
+- 上表任务的来源标识都在 `structured.yaml` 或 `unstructured.yaml` 登记；全部启用的采集任务没有未登记来源。上表任务都声明了频率与 `freshness_slo_days`。
+
+### 14.3 中文注释（2026-12-04 只读核对）
+
+- `tests/test_ops_dashboard.py` 17 项通过。
+- 线上 `/dashboard/sources` 页面“缺说明”出现 0 次。
+
+### 14.4、14.5 当前状态与发现（2026-12-04）
+
+控制器由 launchd 触发（`refresh_controller_ticks.invocation_kind=launchd`）。上表任务最近一次运行没有失败；12-04 下午的周任务尚未运行，之后补运行记录与看板对账。
+
+发现两个问题（当天用户要求修改，见下节）：
+
+1. **TickerTrends 连续 4 次采集失败，看板仍显示正常。** 11-06、11-13、11-20、11-27 的来源检查都是 `validation_failed`。原因：归档接口现在拒绝 `offset=0`（返回 400，`param=offset, Invalid value`）；去掉该参数返回 200。同组的 Sacra 成功，任务记为 `succeeded partial_rows_held_back`，所以灯色没变。
+2. **实验室收入的数据期显示 2030。** 来源是 Sacra 的收入预测行（期间 2030）被当成最新数据期。
+
+不属于本 change、看板上已是红或黄的任务：`us_census_btos_weekly`、`tw_ic_exports_monthly`、`factset_month_end_ingest`、`company_financials_weekly.SKHY`。
+
+### 14.5 两个看板问题的修复（2026-12-04）
+
+1. **TickerTrends 采集失败。** 实际原因不只是 `offset`：归档接口不再接受任何 `offset`，返回格式也改成 `{"posts": [...], "nextCursor": ...}`。改为按游标翻页。
+2. **组内来源失败不再显示正常。** 多来源的 `release-check` 任务里，有来源给不出数据时，运行记录写 `partial_route_failed:<来源>`。看板沿用既有规则：第一次标黄，连续第二次标红，并随状态变化推送。
+3. **数据期。** Sacra、TickerTrends 报告的数据期只取已发生的期间：不计预测行和未过完年度的“全年实现值”，按期间结束日排序。
+
+修复前的本地验证：
+- 相关测试 145 项加 70 项通过，1 项跳过。
+- 用新代码对线上页面做一次只读发现（不写库）：TickerTrends 得到 9 个候选，没有单篇失败；两个来源的数据期都是 2026-10。
+- 看板上的旧值要到下一次来源检查后才会更新。

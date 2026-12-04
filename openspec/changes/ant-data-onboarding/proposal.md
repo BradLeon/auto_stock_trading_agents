@@ -33,7 +33,7 @@ ANT（Anthropic PBC）于 2026-11-19 上市，系统已持有 50 股，但系统
 ### New Capabilities
 - `data/registration-statement-ingestion`: 新上市发行人注册类文件（S-1、S-1/A、424B4）的入库，包括本地文件入库与 SEC 补采，以及各版本之间的取代关系。
 - `data/company-disclosure-metrics`: 从公司文件抽取非 GAAP 披露指标并经证据型准入发布为季度序列，以及由这些序列派生的比率指标。
-- `data/model-release-registry`: 前沿实验室旗舰模型官方发布日期的登记，供领先窗口和竞品发布后份额回撤计时使用。
+- `data/model-release-registry`: 前沿实验室旗舰模型官方发布日期的登记，供领先窗口和复核点计时使用。
 - `data/gpu-rental-price`: GPU 租赁价格序列的采集或显式未覆盖状态。
 
 ### Modified Capabilities

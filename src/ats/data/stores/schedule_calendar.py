@@ -792,7 +792,7 @@ class ScheduleCalendarStore:
 
     def _publish_manual_earnings(self, conn, payload: Mapping[str, Any], *, actor: str, reason: str,
                                  evidence: Any, restores: str, at: datetime) -> None:
-        """Publish an operator-labelled print and its override record; withdrawing the record cancels it."""
+        """Publish an operator-entered event (earnings print, index inclusion) and its override record; withdrawing cancels it."""
         checked = ScheduleEventCandidate.model_validate({
             **{k: v for k, v in payload.items() if k not in {"event_id", "signature"}},
             "source_id": "manual-override", "fetched_at": _stamp(at)}).normalized()
@@ -882,6 +882,44 @@ class ScheduleCalendarStore:
                        "metadata": {"entity": entity, "fiscal_label": period, "fiscal_label_status": "manual"}}
             self._publish_manual_earnings(conn, payload, actor=actor, reason=reason, evidence=evidence,
                                           restores="", at=now)
+            return self._event_dict(conn, self._current(conn, target))
+
+    def register_index_inclusion(self, entity: str, *, index: str, announced_on: str, rebalance_date: str,
+                                 effective_date: str, source_url: str, actor: str, reason: str,
+                                 evidence: Any = None, at: datetime | None = None) -> dict[str, Any]:
+        """Enter an index-inclusion notice by hand (l1-model-layer-coverage D1): shown, never routed or ruled on.
+
+        The event date is the rebalance session (index funds trade at its close); the announcement and effective
+        dates ride in the metadata. Withdrawing the registration (`withdraw_override`) publishes it cancelled.
+        """
+        if not actor.strip() or not reason.strip() or not source_url.strip():
+            raise ValueError("an index inclusion requires actor, reason and source URL")
+        entity, index = entity.strip().upper(), index.strip().upper()
+        if not entity or not index:
+            raise ValueError("an index inclusion requires the entity and the index")
+        try:
+            announced, rebalance, effective = (date.fromisoformat(str(value)) for value in
+                                               (announced_on, rebalance_date, effective_date))
+        except ValueError as exc:
+            raise ValueError("announce, rebalance and effective dates must be YYYY-MM-DD") from exc
+        if not announced <= rebalance < effective:
+            raise ValueError("dates must run announce <= rebalance < effective")
+        target = f"index_inclusion:{entity}:{index}"
+        now = at or datetime.now(timezone.utc)
+        with self._tx() as conn:
+            existing = self._current(conn, target)
+            if existing is not None and existing["status"] != "cancelled":
+                raise ValueError(f"{target} already exists; withdraw it first with `ats events withdraw`")
+            payload = {"event_type": "index_inclusion", "stable_identity": target, "source_event_ref": target,
+                       "source_url": source_url, "label": f"{entity} 纳入 {index}",
+                       "event_date": rebalance.isoformat(), "time_precision": "date", "status": "planned",
+                       "announced_at": announced.isoformat(),
+                       "metadata": {"entity": entity, "index": index, "announced_on": announced.isoformat(),
+                                    "rebalance_date": rebalance.isoformat(),
+                                    "effective_date": effective.isoformat(), "source_url": source_url,
+                                    "display_only": True}}
+            self._publish_manual_earnings(conn, payload, actor=actor, reason=reason,
+                                          evidence=evidence or {"source_url": source_url}, restores="", at=now)
             return self._event_dict(conn, self._current(conn, target))
 
     @staticmethod

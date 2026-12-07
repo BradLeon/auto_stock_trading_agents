@@ -691,6 +691,7 @@ class CompanyRiskItem(_Item):
     kind: str = ""                  # key_person / governance / customer_concentration / regulatory_case / ...
     falsifier: str = Field(min_length=1)
     rationale: str = ""
+    status: Literal["touched", "not_touched", "unknown"] = "unknown"   # seeded items: the model's reading
 
 
 class FundamentalRiskRegisterPayload(_NonExecutableView):
@@ -701,6 +702,7 @@ class FundamentalRiskRegisterPayload(_NonExecutableView):
     items: list[CompanyRiskItem] = Field(min_length=1)
     refreshed_with: str = ""        # the baseline projection it was refreshed with, when any
     previous_ref: str = ""          # the register it replaces
+    seeded: bool = False            # items fixed by config/pead/<SYM>.yaml risk_register_seed (l1-model-layer 2.1)
 
 
 class MacroTransmission(_Item):

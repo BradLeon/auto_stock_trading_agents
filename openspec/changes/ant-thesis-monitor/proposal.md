@@ -17,7 +17,7 @@
 - 新增 `ThesisMonitor` 投影：发布规则命中与读数，不含仓位或数量字段。
 - 产出中文报告「持仓论点监测-ANT-<日期>.md」、看板页，以及飞书推送（只在状态变化时）。
 - 调度：每周六跟在层次复核和行业复核之后运行一次，只做记录；财报发布后、模型发布满 8 周时作为复核点。
-- 公司风险项支持配置种子：ANT 的风险项以六个问题为范围（键 1a–4，证伪条件文字取自文稿），由模型判读；重大事件评审的命中项必须是已登记的风险项键。
+- 公司风险项种子与命中键校验（2026-12-07 移至 `l1-model-layer-coverage` 第 2 组，用户决定提前单独做）。
 
 ## Capabilities
 
@@ -25,13 +25,12 @@
 - `agent/thesis-monitor`: 持仓论点监测，包括输入边界、配置镜像、确定性指标与规则计算、未覆盖处理、复核点与加仓禁止窗口、受限的模型判读，以及报告、看板和推送。
 
 ### Modified Capabilities
-- `agent/fundamental-pead`: 新增"风险项可由配置声明范围种子"与"重大事件评审的命中项必须是登记过的风险项键"。
 - `agent/task-projection`: 新增 `ThesisMonitor` 投影。
 
 ## Impact
 
 - **依赖**：`ant-data-onboarding` 提供的披露指标、发布登记、OpenRouter 估算份额、评测成本、GPU 价格（或其未覆盖状态）、解禁日与财报日。依赖的数据未就绪时，监测照常运行，相应指标显示"未覆盖"。
-- **配置**：新增 `config/thesis/ANT.yaml`；`config/workflow/research_schedules.yaml`、`config/workflow/event_routes.yaml` 增加调度与触发；`config/settings.yaml` 增加判读角色的模型；`config/pead/ANT.yaml` 增加风险项种子。
-- **代码**：新增监测模块与 skill；在任务注册中加入新任务；报告发布与看板页；飞书推送复用采集状态推送的机制；`agents/fundamental/material.py` 支持风险项种子并校验命中键。
+- **配置**：新增 `config/thesis/ANT.yaml`；`config/workflow/research_schedules.yaml`、`config/workflow/event_routes.yaml` 增加调度与触发；`config/settings.yaml` 增加判读角色的模型。
+- **代码**：新增监测模块与 skill；在任务注册中加入新任务；报告发布与看板页；飞书推送复用采集状态推送的机制。
 - **成本**：每周一次判读调用，上下文只含读数和命中，不含原文。
 - **不涉及**：主理人如何使用监测结论、风控规则、仓位档位（见 `ant-decision-integration`）。监测本身不会产生任何交易提案。

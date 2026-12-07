@@ -280,6 +280,23 @@ def events_calendar_command(args, *, parser) -> int:
             parser.error(str(exc))
         print(json.dumps(event, ensure_ascii=False, indent=2))
         return 0
+    if args.action == "register-index":
+        if not (args.entity and args.index and args.announced and args.rebalance and args.effective
+                and args.source_url and args.actor and args.reason):
+            parser.error("events register-index requires --entity, --index, --announced, --rebalance, "
+                         "--effective, --source-url, --actor and --reason")
+        try:
+            evidence = json.loads(args.evidence_json or "{}") or {"source_url": args.source_url}
+            event = store.register_index_inclusion(
+                args.entity, index=args.index, announced_on=args.announced, rebalance_date=args.rebalance,
+                effective_date=args.effective, source_url=args.source_url, actor=args.actor,
+                reason=args.reason, evidence=evidence)
+        except json.JSONDecodeError as exc:
+            parser.error(f"--evidence-json is invalid JSON: {exc}")
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(json.dumps(event, ensure_ascii=False, indent=2))
+        return 0
     if args.action == "cancel":
         if not args.event_id or not args.actor or not args.reason:
             parser.error("events cancel requires --event-id, --actor and --reason")
@@ -3679,10 +3696,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     evi.add_argument("--output", default="", help="layer/ai-production: Markdown 审阅文档路径")
     evi.add_argument("--chart-dir", default="", help="layer/ai-production: PNG/sidecar 输出目录")
-    ev = sub.add_parser("events", help="事件日历 (list / upcoming / refresh / status / candidates / label / register)")
+    ev = sub.add_parser("events", help="事件日历 (list / upcoming / refresh / status / candidates / label / register / register-index)")
     ev.add_argument("action", choices=["list", "upcoming", "refresh", "status",
-                                       "candidates", "override", "cancel", "withdraw", "label", "register"])
-    ev.add_argument("--entity", default="", help="register: 证券代码")
+                                       "candidates", "override", "cancel", "withdraw", "label", "register",
+                                       "register-index"])
+    ev.add_argument("--entity", default="", help="register/register-index: 证券代码")
+    ev.add_argument("--index", default="", help="register-index: 指数代码，如 NDX")
+    ev.add_argument("--announced", default="", help="register-index: 宣布日 YYYY-MM-DD")
+    ev.add_argument("--rebalance", default="", help="register-index: 指数基金调仓日（收盘）YYYY-MM-DD")
+    ev.add_argument("--effective", default="", help="register-index: 生效日（开盘前）YYYY-MM-DD")
+    ev.add_argument("--source-url", default="", help="register-index: 指数方公告链接")
     ev.add_argument("--fiscal-label", default="", help="label/register: 财季标签，如 FY2026Q4")
     ev.add_argument("--days", type=int, default=30, help="upcoming window")
     ev.add_argument("--source", action="append", default=[], help="refresh: source ID，可重复")

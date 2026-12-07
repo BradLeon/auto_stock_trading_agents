@@ -112,7 +112,9 @@ discipline:
 - 缓存键为（配置哈希 + 输入观测哈希），输入不变时不重新请求。
 - skill 写在 `src/ats/skills/thesis-monitor/SKILL.md`，不改 `agents/base.py`，避免其他角色的缓存失效。
 
-### D9 风险项种子与命中键校验
+### D9 风险项种子与命中键校验（2026-12-07 移至 `l1-model-layer-coverage` 第 2 组，用户决定提前单独做）
+
+以下保留原设计供参考，实施与规格以 `l1-model-layer-coverage` 为准。
 - `config/pead/ANT.yaml` 新增 `risk_register_seed`：六个问题各一项，键为 1a–4，证伪条件文字取自文稿。
 - `build_register` 遇到种子时以种子为范围初始化，模型只判读是否触及。
 - `MaterialReviewView` 校验 `hit_items` 必须是当前清单中的键，或带"清单外"标记。
@@ -136,5 +138,5 @@ discipline:
 ## Migration Plan
 
 1. 先上线配置、引擎与投影，在非复核模式下跑两次周六运行，只发布报告，不进入主理人（主理人接入在 `ant-decision-integration`）。
-2. 风险项种子与 hit_items 校验单独上线，先做历史回放统计。
+2. 风险项种子与 hit_items 校验（2026-12-07 移至 `l1-model-layer-coverage` 第 2 组，用户决定提前单独做）。
 3. 回滚：停用调度与事件路由中的监测任务即可；投影与报告留存，不影响其他任务。

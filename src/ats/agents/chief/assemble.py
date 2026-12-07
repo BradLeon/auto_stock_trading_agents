@@ -74,8 +74,24 @@ def build(*, projection_manifest=None, query_plan=None, account=None,
     if snapshot.optional_detail or snapshot.optional_excluded:
         ctx.blocks["重大事件评审（可选类别）"] = material_block(snapshot)
     ctx.blocks["事件簇对齐"] = event_alignment_block(store, detail, snapshot.optional_detail)
+    if calendar := calendar_notice_block(read.cutoff if read else ctx.as_of):
+        ctx.blocks["日历事件（只显示）"] = calendar
     ctx.blocks["战绩反馈"] = _track_record_block(store, history)
     return ctx
+
+
+def calendar_notice_block(as_of, product=None) -> str:
+    """Index inclusions due within 14 days, from the published calendar (l1-model-layer-coverage 1.2).
+
+    Shown so the Chief knows of passive-fund flows around a holding; no rule reads them. Empty when none.
+    """
+    from ...data.products.calendar import ScheduleCalendarProduct, index_inclusion_lines
+
+    try:
+        notices = (product or ScheduleCalendarProduct()).index_inclusion_notices(as_of=as_of)
+    except Exception as exc:  # noqa: BLE001 - a calendar read failure is stated, never fatal to the cycle
+        return f"(日历不可读，指数纳入等事件未列出：{str(exc)[:120]})"
+    return "\n".join(f"- {line}" for line in index_inclusion_lines(notices))
 
 
 def _canonical(value) -> str:

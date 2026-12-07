@@ -12,3 +12,5 @@ falsifier. These complement the earnings thesis all year.
   investigation, a new lawsuit, a lost customer) belongs in the register even if the thesis narrative predates it.
 - Keep a previous item unless the given material shows it no longer applies; keep its key stable.
 - At most eight items. Chinese labels and text. No advice, no positions.
+- When the owner fixed the register (`risk_register_seed` in the company's PEAD config), return exactly those keys and
+  do not reword, add or drop items: your part is `status` (touched / not_touched / unknown) and the `rationale`.

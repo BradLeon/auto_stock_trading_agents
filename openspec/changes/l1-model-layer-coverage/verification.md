@@ -56,3 +56,9 @@
   `test_workflow_planning::test_ai_hardware_decision_plan_fans_out_and_pins_exact_dependency_instances` 为既有失败。
   他人未提交改动经 `--autostash` 原样保留，另备份于 `var/backups/l1-merge-20261207/`。合并后重启调度进程加载新代码。
 - 第三段（347293b，拆层与 L1 15%）未合并：合并会改变层评审与行业配置的谱系，需先报告重跑请求数。
+- 2.5（12-07 21:15）：用户决定登记键、预期维度键、`thesis:` / `falsifier:` 行三类都算有效命中（另加 `清单外：…`），
+  不合规直接拒收。实现于 feat/l1-hit-check（56c0a07），合并提交 bd599a0 进主工作树并重启调度。
+  - 拒收为普通 ValueError，调度不重试，不会多发请求；错误信息列出不合规项、可用键与维度。
+  - 生产库只读副本重放 67 份历史评审：按新规则 9 份会被拒收（20/459 项；NVDA 2、ASML 2、TSLA 2、GOOG 1、AVGO 1、COHR 1），
+    不合规项主要是 `expectation: …` 写法与无前缀的中文句子；评审 skill 已写明四种合法写法。
+  - 定向测试：工作树 17 项、主工作树（含他人未提交改动）28 项通过。

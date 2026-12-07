@@ -169,7 +169,17 @@ def collect(store, *, portfolio=None, now: datetime | None = None) -> dict:
     return {"now": now, "rc": rc, "review": review, "source": source, "note": note,
             "rows": limit_rows(review, rc) if review else [], "layers": layer_rows(review) if review else [],
             "exposure": risk_exposure.exposure_rows(review, portfolio if source == "live" else None) if review else [],
-            "reviews": recent_reviews(store, now=now)}
+            "reviews": recent_reviews(store, now=now), "calendar": calendar_notices(now)}
+
+
+def calendar_notices(now: datetime) -> list[str]:
+    """Index inclusions due within 14 days (l1-model-layer-coverage 1.2): listed for the owner, never a rule."""
+    from ...data.products.calendar import ScheduleCalendarProduct, index_inclusion_lines
+
+    try:
+        return index_inclusion_lines(ScheduleCalendarProduct().index_inclusion_notices(as_of=now))
+    except Exception as exc:  # noqa: BLE001 - the report states the gap instead of failing
+        return [f"日历不可读，指数纳入等事件未列出：{str(exc)[:120]}"]
 
 
 def attention(d: dict) -> list[str]:
@@ -205,6 +215,7 @@ def render(d: dict) -> str:
     notes = [n for n in review.notes.splitlines() if n.strip() and "breach(es)" not in n]
     if notes:
         lines += [f"- 注意：{n.strip()}" for n in notes]
+    lines += [f"- 日历事件：{n}" for n in d.get("calendar") or []]
     lines += ["", "## 二、各项限额用了多少", "", "| 项目 | 现状 | 限额 | 用掉 | 状态 | 备注 |", "|---|---|---|---|---|---|"]
     lines += [f"| {r['name']} | {r['actual']} | {r['limit']} | {_pct(r['used'], 0)} | {_status(r['used'])} | {r['note']} |"
               for r in d["rows"]]

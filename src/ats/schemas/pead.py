@@ -32,6 +32,13 @@ class SignalChainConfig(BaseModel):
     role: Role = "peer"
 
 
+class RiskRegisterSeed(BaseModel):
+    """A company risk item the owner fixed in config (l1-model-layer-coverage 2.1): scope only, never a direction."""
+    key: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    falsifier: str = Field(min_length=1)
+
+
 class PeadConfig(BaseModel):
     symbol: str
     fiscal_label: str = ""                  # e.g. "Q3 FY2026"
@@ -43,6 +50,15 @@ class PeadConfig(BaseModel):
     scorecard_dims: list[ScorecardDim] = Field(default_factory=list)
     signal_chain: list[SignalChainConfig] = Field(default_factory=list)
     narrative_seed: str = ""
+    risk_register_seed: list[RiskRegisterSeed] = Field(default_factory=list, max_length=8)
+
+    @field_validator("risk_register_seed")
+    @classmethod
+    def _unique_seed_keys(cls, value):
+        keys = [item.key for item in value]
+        if len(keys) != len(set(keys)):
+            raise ValueError("risk_register_seed keys must be unique")
+        return value
 
     def weight_of(self, key: str) -> float:
         for d in self.scorecard_dims:

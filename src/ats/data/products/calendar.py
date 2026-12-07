@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 
 from ...config import REPO_ROOT
 from ..stores.schedule_calendar import ScheduleCalendarStore
+
+INDEX_NOTICE_WINDOW_DAYS = 14
+_NEW_YORK = ZoneInfo("America/New_York")
 
 
 class ScheduleCalendarProduct:
@@ -24,6 +28,29 @@ class ScheduleCalendarProduct:
         prefix = f"earnings:{entity.upper()}:"
         events = self.store.events(as_of=point, start=point.date(), event_types=("earnings",), limit=5000)
         return next((row["event_date"] for row in events if row["event_id"].startswith(prefix)), "")
+
+    def index_inclusion_notices(self, *, as_of: datetime | None = None,
+                                window_days: int = INDEX_NOTICE_WINDOW_DAYS) -> list[dict[str, Any]]:
+        """Index inclusions whose rebalance or effective date falls in the next `window_days` calendar days.
+
+        Display only (l1-model-layer-coverage D1): no route, no risk rule reads these.
+        """
+        point = as_of or datetime.now(timezone.utc)
+        today = point.astimezone(_NEW_YORK).date()
+        last = today + timedelta(days=window_days)
+        rows = self.store.events(as_of=point, start=today - timedelta(days=window_days), end=last,
+                                 event_types=("index_inclusion",), limit=500)
+        notices = []
+        for row in rows:
+            meta = (row.get("payload") or {}).get("metadata") or {}
+            rebalance, effective = meta.get("rebalance_date", ""), meta.get("effective_date", "")
+            if not any(day and today <= date.fromisoformat(day) <= last for day in (rebalance, effective)):
+                continue
+            notices.append({"event_id": row["event_id"], "entity": meta.get("entity", ""),
+                            "index": meta.get("index", ""), "announced_on": meta.get("announced_on", ""),
+                            "rebalance_date": rebalance, "effective_date": effective,
+                            "source_url": meta.get("source_url", "")})
+        return notices
 
     def snapshot(self, *, as_of: datetime | None = None, start: date | None = None,
                  end: date | None = None, event_types: tuple[str, ...] = (),
@@ -102,4 +129,10 @@ def schedule_calendar_snapshot(**kwargs) -> dict[str, Any]:
     return ScheduleCalendarProduct().snapshot(**kwargs)
 
 
-__all__ = ["ScheduleCalendarProduct", "schedule_calendar_snapshot"]
+def index_inclusion_lines(notices: list[dict[str, Any]]) -> list[str]:
+    """One plain line per notice, shared by the Chief context and the risk daily report."""
+    return [f"{n['entity']} 纳入 {n['index']}：宣布 {n['announced_on']}，{n['rebalance_date']} 收盘指数基金调仓，"
+            f"{n['effective_date']} 开盘前生效（只显示，不设交易规则；来源 {n['source_url']}）" for n in notices]
+
+
+__all__ = ["ScheduleCalendarProduct", "index_inclusion_lines", "schedule_calendar_snapshot"]

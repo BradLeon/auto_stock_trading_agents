@@ -82,8 +82,34 @@ def test_ant_config_declares_the_six_questions():
     assert all(item.falsifier for item in seed)
 
 
-def test_hits_must_be_register_keys_or_marked_off_register():
+def test_hits_accept_register_keys_dimensions_thesis_lines_and_off_register():
     register = {"payload": {"items": SEED}}
-    assert mat.unregistered_hits(["1a", " 4 ", "清单外：CFO 离任"], register) == []
-    assert mat.unregistered_hits(["model_lead", "1a"], register) == ["model_lead"]
+    accepted = ["1a", " 4 ", "gross_margin", "thesis: 收入增速维持", "falsifier：云渠道收入下降", "Thesis: x",
+                "清单外：CFO 离任"]
+    assert mat.unregistered_hits(accepted, register, dim_keys=["gross_margin"]) == []
+    assert mat.unregistered_hits(["model_lead", "1a", "revenue"], register, dim_keys=["gross_margin"]) == \
+        ["model_lead", "revenue"]
+    # a bare sentence, an empty label and an off-register mark without an explanation are not accepted
+    assert mat.unregistered_hits(["资产负债表转向重承诺", "thesis:", "清单外", "expectation: revenue"], register) == \
+        ["资产负债表转向重承诺", "thesis:", "清单外", "expectation: revenue"]
     assert mat.unregistered_hits(["key_person"], None) == ["key_person"]
+
+
+def test_a_review_with_an_unregistered_hit_is_rejected_and_not_published(no_baseline, monkeypatch):
+    from ats.agents.fundamental.entry import material_request
+    from ats.workflow import read_scope
+    from test_fundamental_material import BRIEF, _review_view
+
+    monkeypatch.setattr(read_scope, "read_projection", lambda store, **kw: BRIEF)
+    store = Store()
+    mat.build_register(store, "ANT", rate=_reading({"key": "1a", "label": "x", "falsifier": "y"}))
+    request = material_request("ANT", component_refs=["brief-1#NVDA-1"])
+
+    with pytest.raises(mat.HitItemsRejected, match=r"\['model_lead'\].*Register keys: \['1a', '4'\]"):
+        mat.run_material_pass(request, store=store, rate=lambda ctx: _review_view(hit_items=["model_lead", "1a"]))
+    assert not [e for e in store.saved if e.agent_role == "fundamental_material_review"]
+
+    mat.run_material_pass(request, store=store,
+                          rate=lambda ctx: _review_view(hit_items=["1a", "清单外：大客户转向竞品"]))
+    published = [e for e in store.saved if e.agent_role == "fundamental_material_review"]
+    assert published[0].payload["hit_items"] == ["1a", "清单外：大客户转向竞品"]

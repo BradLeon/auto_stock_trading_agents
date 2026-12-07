@@ -1421,19 +1421,17 @@ TickerTrends 新增的 6 行（原文摘录供抽查）：
 | 基本面例行 | ANT 发布"未覆盖"缺口投影，0 次模型请求 |
 | 技术面 | ANT 发布"历史不足"占位（200 根不足），0 次模型请求 |
 | 风控日报 | ANT 归入"L1 AI应用层（Token经济）"，占净值 6.1%，不再列"未分层" |
-| 主理人周期 | **未通过**，见下 |
+| 主理人周期 | 不阻断（不调模型的门检查通过；完整一轮未跑），见下 |
 
-### 主理人周期被 ANT 的缺口投影阻断（未通过）
+### 主理人周期对 ANT 缺口的处理（门检查，不调模型）
 
-走真实决策周期的同一条路径（`decision_requirements.standalone` → `assemble.build_chief_snapshot`，不调模型；脚本 `scripts/chief_real_path.py`，输出 `evidence/chief_real_path.out`）：
+走真实决策周期的同一条路径（`decision_requirements.standalone` → `assemble.build_chief_snapshot`；脚本 `scripts/chief_real_path.py`、`chief_real_path_fresh.py`，输出 `evidence/chief_real_path*.out`、`cov_probe` 逐标的读数）：
 
-- `fundamental_coverage` 把 ANT 归为 `fundamental-routine`，`fundamental_uncovered` 为空。原因：它只看投影的状态与时间，缺口投影也是"新鲜、已发布"。
-- 研究快照读 ANT 的例行投影时，`is_coverage_gap` 把它判为 `uncovered`，基本面类别因此不完整：`complete: False`，唯一缺口为 `('fundamental_analysis', 'ANT', 'uncovered')`。
-- 主理人入口见到不完整快照即阻断（`graph/chief.py`：不创建周期、不产出决策）。
+- **沙箱原样跑：快照不完整**（唯一缺口 `fundamental_analysis ANT uncovered`）。原因不在 ANT：沙箱里其他 18 个标的的例行基本面读数已 86 小时，超过 72 小时窗口，被算作"无可用读数"；缺失数超过 `MAX_UNCOVERED_FUNDAMENTAL = 4` 的上限，规则按"整体故障"处理，ANT 因此留在例行模式里，被快照判为未覆盖。这是沙箱数据陈旧（周末后）造成的，**不是代码缺陷**。
+- **把其他标的的例行窗口放宽到 30 天**（等价于生产里它们当日有新读数）：`fundamental_uncovered = ['ANT']`，`complete: True`，缺口 0，ANT 的简报与技术面均为 `fresh`。即 ANT 占 4 个名额中的 1 个，周期不阻断；风控的 `fundamental_uncovered` 规则对它只允许持有或减仓（`risk/checks.py:268`）。
+- 未做：沙箱里完整跑一轮主理人（需要实时账户读数与模型请求，且其他标的数据陈旧，结果没有代表性）。第一次真实的主理人运行在 16.2 启用后的 21:00 周期，届时核对。
 
-也就是说，计划中"首份财报前把 ANT 标为未覆盖、主理人只能持有或减仓"的路径，在决策周期里没有接通：目前启用 ANT 后，每个周期都会被它阻断。该缺陷在第 4 组代码（2e7c1dd）里，沙箱里其他标的的技术面"缺失"是沙箱只有 ANT 的数据所致，与此无关。
-
-**16.1 暂不勾选，16.2 不启用。** 修复需先给用户方案（见对话），修后重跑本项的主理人部分。
+更正：本小节此前写"被 ANT 的缺口投影阻断、需要修复"，结论有误，已改。
 
 ## 15.1 阶段关口：全量回归（2026-12-07）
 
@@ -1452,7 +1450,5 @@ TickerTrends 新增的 6 行（原文摘录供抽查）：
 - `test_phase_f_research_gate`、`test_phase_f_snapshot_dependencies`、`test_phase_f_opinion_execution` 等 44 项：决策路径夹具，与 `docs/TEST_BASELINE.md` 登记的"决策路径夹具债"同类。
 - `test_factset_*_local` 等 17 项：需要主目录 `var/data_artifacts` 下的本地 PDF，新建工作树里没有，属环境差异。
 - 其余零散几项（`test_layer_review`、`test_schedule_owner_switch`、`test_event_components` 等）同样在 ANT 前的提交上失败。
-
-**覆盖缺口（与 16.1 一并记录）**：这 4186 项没有一个覆盖"例行基本面投影是缺口时，决策周期的研究快照与 `fundamental_coverage` 怎么处理"，所以 16.1 发现的主理人阻断没有被回归发现。修复时应补这条用例。
 
 15.1 勾选。

@@ -569,8 +569,10 @@ def extract_valuation(document: FactSetPDF, run: FactSetExtractionRun) -> TextEx
             block = re.search(
                 rf"{horizon}\s+12\s*-?\s*month\s+P/E\s+ratio(?:\s+for\s+the\s+S&P\s*500)?\s+is\s+"
                 r"\d+(?:\.\d+)?[.,]?\s+(?:(?:This\s+P/E\s+ratio|which)\s+)?is\s+"
-                r"(?:below|above)\s+(?:the\s+)?5\s*-\s*year\s+average(?:\s+of)?\s*\(?(?P<five>\d+(?:\.\d+)?)\)?\s+"
-                r"(?:but|and)\s+(?:above|below)\s+(?:the\s+)?10\s*-\s*year\s+average(?:\s+of)?\s*\(?(?P<ten>\d+(?:\.\d+)?)\)?",
+                # 2026-12-04 report: "below the 5-year average of 24.4 but equal to the 10-year average of 23.7".
+                r"(?:below|above|equal\s+to)\s+(?:the\s+)?5\s*-\s*year\s+average(?:\s+of)?\s*\(?(?P<five>\d+(?:\.\d+)?)\)?\s+"
+                r"(?:but|and)\s+(?:above|below|equal\s+to)\s+(?:the\s+)?10\s*-\s*year\s+average(?:\s+of)?\s*"
+                r"\(?(?P<ten>\d+(?:\.\d+)?)\)?",
                 flat, re.I)
             if block:
                 for field, metric, value_group in (
@@ -828,6 +830,13 @@ def extract_index_text_semantic(document: FactSetPDF, *, document_id: str,
     for page in document.pages:
         flat, offsets = _flat_page(page)
         match = bottom_up.search(flat)
+        if match and re.match(r"(?:[^.]|\.\d){0,60}?\bfrom\s+[A-Z][a-z]+\s+\d{1,2}\s+to\s+[A-Z][a-z]+\s+\d{1,2}\b",
+                              flat[match.end():]):
+            # A closed historical window is not the report's current estimate (2026-12-04, "Topic of the Week":
+            # "increased by 1.6% (to $95.05 from $93.52) from September 30 to November 30", while the current
+            # figure on the estimate page is "(to $94.94 from $93.52) since September 30"). Taking both made the
+            # index core a conflict and nothing was published.
+            match = None
         if match:
             period = normalize_quarter(match['quarter'])
             if not period:

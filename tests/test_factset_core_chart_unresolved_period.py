@@ -56,3 +56,34 @@ def test_the_same_inventory_can_be_declared_for_the_eleven_sector_scope_too():
     assert by_scope['technology'] == by_scope['all_sectors'] and len(by_scope) == 2
     assert {len(g.entity_ids) for g in groups if g.scope_id == 'all_sectors'} == {11}
     assert {len(g.entity_ids) for g in groups if g.scope_id == 'technology'} == {1}
+
+
+def test_a_multi_quarter_history_chart_is_left_out_of_the_core_inventory():
+    """2026-11-20 report, page 4: "S&P 500 Earnings Growth (Y/Y): Q4 2022 - Q3 2026" blocked the month (12-01)."""
+    history = ChartLocation(4, 1, 'h', 't', (0, 0, 0, 0), ('earnings_revenue_growth',),
+                            tuple(f'{y}Q{q}' for y in (2025, 2026) for q in (1, 2, 3, 4)), 'quarter_range', '',
+                            'located', (), ())
+    groups = discovered_core_groups(date(2026, 11, 20), full_inventory() + [history], policy=load_layout_policy())
+    assert {(g.chart_id, g.period) for g in groups} == {(c.groups[0], c.periods[0]) for c in full_inventory()}
+
+
+def test_a_history_chart_cannot_stand_in_for_a_missing_growth_chart():
+    inventory = [c for c in full_inventory()
+                 if not (c.groups[0] == 'earnings_revenue_growth' and c.periods[0] == '2026Q4')]
+    history = ChartLocation(4, 1, 'h', 't', (0, 0, 0, 0), ('earnings_revenue_growth',),
+                            ('2026Q3', '2026Q4'), 'quarter_range', '', 'located', (), ())
+    with pytest.raises(ValueError, match='factset_core_chart_inventory_changed'):
+        discovered_core_groups(date(2026, 11, 20), inventory + [history], policy=load_layout_policy())
+
+
+def test_a_report_without_any_net_profit_margin_chart_is_declared_without_it():
+    """2026-11-20 report: no net profit margin chart at all; the month must not be blocked for it."""
+    inventory = [c for c in full_inventory() if c.groups[0] != 'net_profit_margin']
+    groups = discovered_core_groups(date(2026, 11, 20), inventory, policy=load_layout_policy())
+    assert {g.chart_id for g in groups} == set(REQUIRED) - {'net_profit_margin'}
+
+
+def test_other_groups_are_still_required():
+    inventory = [c for c in full_inventory() if c.groups[0] != 'forward_pe']
+    with pytest.raises(ValueError, match='factset_core_chart_inventory_changed'):
+        discovered_core_groups(date(2026, 11, 20), inventory, policy=load_layout_policy())

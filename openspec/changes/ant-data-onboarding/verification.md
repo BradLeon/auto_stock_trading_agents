@@ -1475,3 +1475,17 @@ TickerTrends 新增的 6 行（原文摘录供抽查）：
 - 其余零散几项（`test_layer_review`、`test_schedule_owner_switch`、`test_event_components` 等）同样在 ANT 前的提交上失败。
 
 15.1 勾选。
+
+## 16.2 启用（2026-12-07，启用步骤已做，当晚运行结果待补）
+
+用户 2026-12-07 确认"现在启用，批准补跑"。证据在 `var/review/ant-activation-20261207/`。
+
+| 步骤 | 结果 |
+| --- | --- |
+| 合并前测试（临时工作树里先合并，再跑配置、层、风控登记、名册、新股基本面等 16 个模块） | 195 通过、2 失败；2 个失败（`test_sector_allocation_projection_published_with_input_refs`、`test_config_lineage_content_hash[sectors/ai_hardware.yaml]`）都在 15.1 对比里归因为"ANT 之前的提交同样失败" |
+| 合并 `feat/ant-activation`（`933c0ec`）进主目录 | `76d5d91`，12:13（台北）；改 `pead.yaml`、`risk.yaml`、`sectors/ai_hardware.yaml`；不推送、不重启（`risk.yaml` 与 targets 每次运行重新读取；`get_config` 缓存的只有 `settings`、`watchlist` 和 `risk.limits`，本次未改） |
+| 生产补跑 `workflow run --task sector-review --scope-kind sector --scope-id ai_hardware`（周六链路） | 两次共 **27 次**模型请求（第一次 17：层分析 8、证据裁决 9；第二次 10），约 0.04 美元；比估算的约 21 次多 6 次，原因是第一次 L2_cloud 的模型输出缺字段（校验失败）而重来。最终 8 个层评审 + 行业复核全部成功 |
+| 配置谱系检查（`lineage_check.py`，零请求，对生产库） | 8 个层评审与行业复核的配置谱系已与新配置一致；只剩 ANT 自己的 3 个任务（简报、基本面、技术面）"无投影"，将由今晚的定时运行产出 |
+| 完整决策路径检查（`gate_check.py`） | 快照不完整，缺口恰为 ANT 的简报、基本面、技术面三项"缺失"；符合预期，今晚 19:00 简报、20:00 基本面与技术面（都在 21:00 主理人之前）产出后才应通过 |
+
+**未完成（所以 16.2 不勾选）**：合并后第一次信息简报（19:00）、基本面（20:00）、技术面（20:00）与主理人（21:00）定时运行的结果，以及 12-07 之后的数据刷新里 ANT 任务（14.4/14.5 的 ANT 部分）。

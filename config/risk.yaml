@@ -62,7 +62,9 @@ limits:
 #    （例如 L7 只有 TSM，它最多可占 20%）。
 sector_layer_caps:
   ai_hardware:
-    # 单票(GOOG)且**本层无命题** —— 判断没有证据基础。风险归层上 GOOG 已改记入 L2（见 instruments.GOOG.layer_key），本层持仓暂为 0。
+    # 风险归层上本层只有 ANT（GOOG 记入 L2，见 instruments.GOOG.layer_key），所以这个上限约束的就是 ANT 持仓。
+    # 本层命题来自三个证据观察器（见 sector yaml），还没有收入留存、单位经济这类公司层面的维度；单一新股、
+    # 判断依据薄，上限维持 10%（标配用 6%、低配 3%、清仓 0，见下面 layer_utilization）。
     L1_app: {weight_cap: 0.10}
     # 需求源头；超大市值、现金流防御性最强；5 条命题是全链最完备的一层。
     L2_cloud: {weight_cap: 0.25}
@@ -121,6 +123,8 @@ instruments:
   # 2026-11-06 用户指定的归层。
   GOOG:
     layer_key: L2_cloud               # 名册里 L1/L2 都列了它；按市场定位记入 L2
+  ANT:
+    layer_key: L1_app                 # 2026-11-26 登记（Anthropic，11-19 上市）
   DRAM:
     economic_entity: DRAM_ETF         # Roundhill 存储主题 ETF（一篮子），不并入 SK_HYNIX
     label: Roundhill Memory ETF

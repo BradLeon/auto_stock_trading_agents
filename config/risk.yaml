@@ -62,10 +62,10 @@ limits:
 #    （例如 L7 只有 TSM，它最多可占 20%）。
 sector_layer_caps:
   ai_hardware:
-    # 风险归层上本层只有 ANT（GOOG 记入 L2，见 instruments.GOOG.layer_key），所以这个上限约束的就是 ANT 持仓。
-    # 本层命题来自三个证据观察器（见 sector yaml），还没有收入留存、单位经济这类公司层面的维度；单一新股、
-    # 判断依据薄，上限维持 10%（标配用 6%、低配 3%、清仓 0，见下面 layer_utilization）。
-    L1_app: {weight_cap: 0.10}
+    # 基座模型层：ANT 全部，加 GOOG 的 30%（Gemini；GOOG 按业务拆层，见 instruments.GOOG.layer_split）。
+    # 本层命题随能力与叙事演进（l1-model-layer-coverage），公司披露与单位经济数据在陆续接入。
+    # 2026-12-07 用户把上限从 10% 提到 15%（标配 9%、低配 4.5%、清仓 0，见下面 layer_utilization）。
+    L1_app: {weight_cap: 0.15}
     # 需求源头；超大市值、现金流防御性最强；5 条命题是全链最完备的一层。
     L2_cloud: {weight_cap: 0.25}
     # **本层无命题**（拆分后四条命题全归了互联层，见 sector yaml 的两步法注释）。
@@ -119,10 +119,12 @@ directive:
 
 # 执行证券 -> 经济风险实体；未配置证券默认自身为实体、1x 敞口
 # layer_key：风险归层的显式覆盖（优先于 layer_symbol 在层名册里的查找）。
+# layer_split：按业务比例归入多层，与 layer_key 互斥、比例合计为 1。只拆层暴露与订单的层增量；
+#   单票上限、beta、相关簇、压力情景仍按整只标的计算（l1-model-layer-coverage D3）。
 instruments:
-  # 2026-11-06 用户指定的归层。
+  # 2026-12-07 用户决定按业务拆层（此前 11-06 起整只记入 L2）：Gemini 30%、GCP 50%、TPU 20%。
   GOOG:
-    layer_key: L2_cloud               # 名册里 L1/L2 都列了它；按市场定位记入 L2
+    layer_split: {L1_app: 0.3, L2_cloud: 0.5, L5_chip_design: 0.2}
   ANT:
     layer_key: L1_app                 # 2026-11-26 登记（Anthropic，11-19 上市）
   DRAM:

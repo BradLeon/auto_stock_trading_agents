@@ -452,7 +452,7 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
     option_w: dict[str, float] = {}
     risk_symbols: dict[str, str] = {}
     layer_symbols: dict[str, str] = {}
-    layer_keys: dict[str, str] = {}      # explicit instrument->layer override
+    layer_metas: dict = {}               # entity -> resolved instrument (explicit key / split / roster symbol)
     members: dict[str, set[str]] = {}
     disp: dict[str, str] = {}
     for p in equities:
@@ -462,8 +462,8 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
         equity_w[s] = equity_w.get(s, 0.0) + risk_wt[p.symbol] * meta.exposure_multiplier
         risk_symbols[s] = meta.risk_symbol
         layer_symbols[s] = meta.layer_symbol
-        if meta.layer_key:
-            layer_keys[s] = meta.layer_key
+        if meta.layer_key or meta.layer_split or s not in layer_metas:
+            layer_metas[s] = meta
         members.setdefault(s, set()).add(p.symbol)
         disp[s] = meta.label
         if p.beta is not None:
@@ -476,8 +476,8 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
         meta = registry.resolve(o.underlying)
         risk_symbols[s] = meta.risk_symbol
         layer_symbols[s] = meta.layer_symbol
-        if meta.layer_key:
-            layer_keys[s] = meta.layer_key
+        if meta.layer_key or meta.layer_split or s not in layer_metas:
+            layer_metas[s] = meta
         members.setdefault(s, set()).add(o.symbol)
         disp[s] = meta.label
     for p in option_positions:            # underlying betas for option-only names
@@ -544,28 +544,37 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
         layer_caps = effective_caps(scfg, get_store())
         caps = {k: v.effective for k, v in layer_caps.items()}
         layer_w: dict[str, float] = {}
+        def _mapping(meta) -> tuple[str, str, dict[str, float]]:
+            pairs = meta.layers(scfg.layer_of)
+            if not pairs:
+                return "", "未分层", {}
+            if len(pairs) == 1 and not meta.layer_split:
+                return pairs[0][0], labels.get(pairs[0][0], "未分层"), {}
+            return ("+".join(k for k, _ in pairs),
+                    " / ".join(f"{labels.get(k, k)} {f:.0%}" for k, f in pairs), dict(pairs))
+
         for p in equities:
             meta = registry.resolve(p.symbol)
-            lk = meta.layer_key or scfg.layer_of(meta.layer_symbol)
+            key, label, split = _mapping(meta)
             r.symbol_layers.append(SymbolLayer(
-                symbol=p.symbol, layer=lk or "", label=labels.get(lk, "未分层") if lk else "未分层",
+                symbol=p.symbol, layer=key, label=label,
                 weight=round(risk_wt[p.symbol] * meta.exposure_multiplier, 4),
-                sec_type=p.sec_type or "STK"))
+                sec_type=p.sec_type or "STK", split=split))
         for o in r.option_risks:
             meta = registry.resolve(o.underlying)
-            lk = meta.layer_key or scfg.layer_of(meta.layer_symbol)
+            key, label, split = _mapping(meta)
             dw = ((o.delta_notional / net_liq) * meta.exposure_multiplier) if net_liq else 0.0
             r.symbol_layers.append(SymbolLayer(
-                symbol=f"{o.underlying}[{o.strategy or o.right}]", layer=lk or "",
-                label=labels.get(lk, "未分层") if lk else "未分层",
-                weight=round(dw, 4), sec_type="OPT"))
-        # per-underlying NET delta weight drives the layer cap (hedges net off within a layer)
+                symbol=f"{o.underlying}[{o.strategy or o.right}]", layer=key, label=label,
+                weight=round(dw, 4), sec_type="OPT", split=split))
+        # per-underlying NET delta weight drives the layer cap (hedges net off within a layer);
+        # a split instrument contributes its fraction to each of its layers
         for s, w in net_w.items():
-            lk = layer_keys.get(s) or scfg.layer_of(layer_symbols[s])
-            if lk:
-                layer_w[lk] = layer_w.get(lk, 0.0) + w
-            underlying_by_entity[s].layer = lk or ""
-            economic_by_entity[s].layer = lk or ""
+            pairs = layer_metas[s].layers(scfg.layer_of)
+            for lk, fraction in pairs:
+                layer_w[lk] = layer_w.get(lk, 0.0) + w * fraction
+            underlying_by_entity[s].layer = "+".join(k for k, _ in pairs)
+            economic_by_entity[s].layer = "+".join(k for k, _ in pairs)
         # 有效上限 = 静态 `weight_cap` × 行业分析师最新配置结论的使用率（只下调，见 risk/layer_budget.py）。
         # 2026-11-06 起 breach 读它；此前只读静态值，理由是「低配会把满仓但合规的层判成超限、
         # 触发不必要的减仓」。层级破限的处置只是**禁止往该层加新买单**、从不强制卖出（强制减仓只来自

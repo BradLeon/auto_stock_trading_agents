@@ -178,3 +178,85 @@ def test_a_failed_overnight_cancel_is_reported_with_its_error(pushed):
 
     [(title, body)] = pushed
     assert "隔夜挂单未撤净" in title and "ConnectionRefusedError: [Errno 61] Connect call failed" in body
+
+
+# --- Saturday reviews (12-07) ------------------------------------------------------------------------ #
+WEEKLY = {
+    "macro-review": {"task_ids": ["macro-review"], "scope": ProjectionScope(kind="portfolio", id="portfolio"),
+                     "cron": {"day_of_week": "sat", "hour": 9, "minute": 0, "timezone": "Asia/Taipei"}},
+    "sector-review": {"task_ids": ["sector-review"], "scope": ProjectionScope(kind="sector", id="ai_hardware"),
+                      "cron": {"day_of_week": "sat", "hour": 9, "minute": 30, "timezone": "Asia/Taipei"}},
+}
+
+
+@pytest.fixture
+def weekly(daemon, monkeypatch):
+    monkeypatch.setattr("ats.workflow.ownership.research_schedule_entries", lambda **kw: WEEKLY)
+    info: list = []
+    monkeypatch.setattr("ats.channel.get_channel", lambda: type("C", (), {"push": staticmethod(info.append)})())
+    return daemon, info
+
+
+def _tick(holder, workflow_id):
+    job = next(job for job in holder["s"].jobs if job["id"] == f"phase_e:{workflow_id}")
+    planned = datetime(2026, 12, 5, 1, 0, tzinfo=UTC)
+    with schedule_runtime.wake(TriggerContext(kind="schedule", schedule_id=job["id"],
+                                              scheduled_for=planned.isoformat())):
+        job["fn"]()
+
+
+def _run_retry(holder, workflow_id, attempt):
+    job = [j for j in holder["s"].jobs if j["id"].startswith(f"retry:{workflow_id}:")][attempt - 1]
+    job["fn"](*job["args"])
+
+
+@pytest.mark.parametrize("workflow_id, command", [
+    ("macro-review", "uv run ats workflow run --task macro-review\n"),
+    ("sector-review", "uv run ats workflow run --task sector-review --scope-kind sector --scope-id ai_hardware\n"),
+])
+def test_a_weekly_review_is_reported_at_once_and_again_when_a_retry_fixes_it(
+        weekly, monkeypatch, pushed, workflow_id, command):
+    holder, info = weekly
+    _results(monkeypatch, INCOMPLETE, {"status": "complete"})
+    dispatcher_daemon._run_dispatcher()
+
+    _tick(holder, workflow_id)
+    [(title, body)] = pushed
+    assert workflow_id in title and "第 1 次" in title
+    assert "30 分钟后自动重试" in body and command in body and "7 天" in body
+
+    _run_retry(holder, workflow_id, 1)
+    assert len(pushed) == 1
+    [recovered] = info
+    assert recovered.kind == "info" and "已补上" in recovered.title
+
+
+def test_a_weekly_review_that_keeps_failing_alerts_again_after_the_last_retry(weekly, monkeypatch, pushed):
+    holder, info = weekly
+    runs = _results(monkeypatch, *[INCOMPLETE] * 4)
+    dispatcher_daemon._run_dispatcher()
+
+    _tick(holder, "macro-review")
+    for attempt in (1, 2, 3):
+        _run_retry(holder, "macro-review", attempt)
+
+    assert len(runs) == 4 and info == []
+    assert [("第 1 次" in t, "第 4 次" in t) for t, _ in pushed] == [(True, False), (False, True)]
+    assert "自动重试已用完" in pushed[1][1]
+
+
+def test_a_weekly_review_that_raises_is_retried_and_names_the_error(weekly, monkeypatch, pushed):
+    holder, _ = weekly
+
+    def boom(*a, **kw):
+        raise ConnectionError("model service unreachable")
+
+    monkeypatch.setattr("ats.workflow.ownership.run_owned_workflow", boom)
+    dispatcher_daemon._run_dispatcher()
+
+    _tick(holder, "sector-review")
+    assert len([j for j in holder["s"].jobs if j["id"].startswith("retry:sector-review:")]) == 1
+    [(_, body)] = pushed
+    assert "ConnectionError: model service unreachable" in body
+    _run_retry(holder, "sector-review", 1)                       # a raising retry schedules the next one
+    assert len([j for j in holder["s"].jobs if j["id"].startswith("retry:sector-review:")]) == 2

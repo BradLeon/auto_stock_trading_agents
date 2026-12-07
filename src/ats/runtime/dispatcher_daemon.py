@@ -33,7 +33,22 @@ HEARTBEAT_SECONDS = 30
 # already made in the session, so a retry re-downloads only the names that failed. 11-13 and 11-17 two names
 # lost their prices to a ~30 s proxy burst at 08:30 NY and the 09:45 Chief cycle stopped; two retries at
 # +10 and +15 minutes end well before it (2026-11-19).
-INCOMPLETE_RETRY_SECONDS: dict[str, tuple[int, ...]] = {"technical-review": (600, 900)}
+# The Saturday reviews run once a week and their results expire after 7 days: 12-05 the model service was
+# unreachable for over 20 minutes, nothing ran again, and Monday's Chief stopped. Their retries wait +30 min,
+# +2 h and +6 h; Layers that succeeded are reused, so a retry calls the model only for what is missing.
+INCOMPLETE_RETRY_SECONDS: dict[str, tuple[int, ...]] = {
+    "technical-review": (600, 900),
+    "macro-review": (1800, 7200, 21600),
+    "sector-review": (1800, 7200, 21600),
+}
+# Reported from the first failure, and again on recovery: the pending retries live in memory, so a restart of the
+# dispatcher drops them and an alert sent only after the last one would never come.
+WEEKLY_REVIEWS = frozenset({"macro-review", "sector-review"})
+
+
+def _raised(exc: BaseException) -> dict:
+    """A research run that raised, in the shape of a run result."""
+    return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
 
 
 def _now_et() -> datetime:
@@ -143,24 +158,34 @@ def _run_dispatcher(*, run_once: bool = False) -> None:
     retry_scheduler: dict = {}   # set once the scheduler exists; `run_once` has none and does not retry
 
     def after_research(workflow_id: str, entry: dict, planned: datetime, result: dict, attempt: int) -> None:
-        """Retry an incomplete research run, or alert once its retries are used up."""
+        """Retry an incomplete or failed research run, and tell the Boss (see WEEKLY_REVIEWS for when)."""
         delays = INCOMPLETE_RETRY_SECONDS.get(workflow_id, ())
-        if result.get("status") != "incomplete" or not delays:
+        if not delays:
+            return
+        weekly = workflow_id in WEEKLY_REVIEWS
+        if result.get("status") not in ("incomplete", "failed"):
+            if weekly and attempt and result.get("status") == "complete":
+                alerts.weekly_review_recovered(workflow_id, planned, attempt=attempt)
             return
         scheduler = retry_scheduler.get("scheduler")
-        if scheduler is not None and attempt < len(delays):
+        delay = delays[attempt] if scheduler is not None and attempt < len(delays) else None
+        if delay is not None:
             from datetime import timedelta
             from apscheduler.triggers.date import DateTrigger
 
-            delay = delays[attempt]
-            log.warning("workflow %s incomplete (%s); retry %d in %d s", workflow_id, ", ".join(
-                str(item.get("scope")) for item in result.get("missing_requirements") or []), attempt + 1, delay)
+            log.warning("workflow %s %s (%s); retry %d in %d s", workflow_id, result.get("status"), result.get("error")
+                        or ", ".join(str(item.get("scope")) for item in result.get("missing_requirements") or []),
+                        attempt + 1, delay)
             scheduler.add_job(retry_research, DateTrigger(run_date=datetime.now(timezone.utc) + timedelta(
                 seconds=delay)), args=(workflow_id, entry, planned, attempt + 1),
                 id=f"retry:{workflow_id}:{planned.isoformat()}:{attempt + 1}", replace_existing=True,
                 misfire_grace_time=None)
-            return
-        alerts.research_incomplete(workflow_id, planned, result, attempts=attempt + 1)
+        if weekly:
+            if attempt == 0 or delay is None:
+                alerts.weekly_review_incomplete(workflow_id, planned, entry["scope"], result,
+                                                attempts=attempt + 1, retry_in=delay)
+        elif delay is None:
+            alerts.research_incomplete(workflow_id, planned, result, attempts=attempt + 1)
 
     def run_research(workflow_id: str, entry: dict, context, planned: datetime, attempt: int) -> None:
         result = run_owned_workflow(
@@ -178,8 +203,9 @@ def _run_dispatcher(*, run_once: bool = False) -> None:
                                  trigger_id=f"retry-incomplete:{workflow_id}:{planned.isoformat()}:{attempt}")
         try:
             run_research(workflow_id, entry, context, planned, attempt)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             log.exception("workflow %s retry %d failed", workflow_id, attempt)
+            after_research(workflow_id, entry, planned, _raised(exc), attempt)
 
     def dispatch_tick(workflow_id: str, entry: dict, planned: datetime) -> None:
         context = TriggerContext(kind="schedule", workflow_id=workflow_id,
@@ -203,6 +229,8 @@ def _run_dispatcher(*, run_once: bool = False) -> None:
             log.exception("workflow %s failed", workflow_id)
             if workflow_id in trade_entries:
                 alerts.trade_workflow_failed(workflow_id, planned, exc)
+            else:
+                after_research(workflow_id, entry, planned, _raised(exc), 0)
 
     if run_once:
         now = datetime.now(timezone.utc)

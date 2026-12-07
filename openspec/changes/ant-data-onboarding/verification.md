@@ -1522,6 +1522,7 @@ TickerTrends 新增的 6 行（原文摘录供抽查）：
 补充核对（2026-12-07 21:45，只读，0 次模型请求）：
 - 主理人 21:00 被阻断的根因：宏观复核时效为 7 天（`planning.FRESHNESS_SECONDS["macro-review"]`）；12-05（周六）09:00 的定时宏观复核因模型接口 `Connection error` 以 `incomplete` 结束（`dispatcher.err.log` 12-05 09:11:19），上一份成功的宏观复核停在 11-28 01:00 UTC，到 12-07 21:00 已约 9.5 天。21:25 的手动宏观复核（`dd97a07d…`）补上后周期才进入。与 ANT 启用无关，不需回退 76d5d91。
 - SEC 发现任务"通过"不等于覆盖了 ANT：`sec_edgar_discovery_*` 只查"财报前 3 天到后 1 天"的公司，而 ANT 的财报日历两个源当晚都报无日期（`finnhub-cal:ANT`、`yf-cal:ANT`，20:02）。在 ANT 有财报日期前，SEC 发现与正文不会为它运行；真实验收仍在 `ant-data-followups` 1.1。
+- `company_financials_sec_daily.ANT` 修复（8ff7616，来源层：没有任何定期报告事实时记为 no_change，原因 `no_periodic_filing_yet`）：12-07 22:33 定时重试为 `no_change`（入库运行 `2bceeb4e…`），看板灯色"正常"、连续失败清零。14.4、14.5 的 ANT 部分仍不勾：`company_financials_weekly.ANT` 尚未到周计划时间。
 
 ## 遗留任务拆出（2026-12-07）
 

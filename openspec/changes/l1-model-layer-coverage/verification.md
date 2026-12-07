@@ -48,7 +48,7 @@
   事件 `index_inclusion:ANT:NDX`，宣布 2026-12-03 / 调仓 2026-12-18 / 生效 2026-12-21，
   来源 https://www.nasdaq.com/articles/anthropic-set-join-nasdaq-100-heres-what-it-means-stock ；写入前备份于
   `var/backups/l1-merge-20261207/data.sqlite.before-register`。从生产库渲染主理人"日历事件（只显示）"块已含该事件。
-  待核对：12-08 21:00 主理人运行的上下文含该事件（核对后勾 1.3）。
+  已核对：12-07 21:28 主理人周期 chief-20261207-132845 的上下文含"日历事件（只显示）"块（166 字，dispatcher.err.log 21:29:55）。
 - 2.3：经用户批准在生产初始化 ANT 风险项清单，1 次请求（fundamental_risk_register，deepseek-v4.1-flash，
   1693/844 token，$0.00053）。清单 `seeded=true`，含 1a–4 六项；判读：2a 未触及，其余 5 项未知（材料不含相关披露）。
 - 2.6：第一段（至 097fcfc）以合并提交 9db7eb7 进入主工作树 `feat/provenance-observability`。

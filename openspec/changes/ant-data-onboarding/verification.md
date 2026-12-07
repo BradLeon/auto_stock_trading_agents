@@ -1433,6 +1433,15 @@ TickerTrends 新增的 6 行（原文摘录供抽查）：
 
 更正：本小节此前写"被 ANT 的缺口投影阻断、需要修复"，结论有误，已改。
 
+### 启用配置使 9 个研究任务的配置谱系变化（2026-12-07，沙箱，0 次模型请求）
+
+在沙箱里把"主理人单轮"推进到 `dr.validate`（`scripts/run_cli.py` 的 `__chief_once__`，`ATS_TRIAL_CAP=0`，输出 `evidence/chief-dry.*`）：
+- 放宽沙箱里各任务的新鲜窗口后，快照完整，再往下卡在 `fixed input/vintage lineage differs: dispatcher:layer-review:layer:L1_app`。
+- 逐任务比对计划要求的 `config:<路径>@<摘要>` 与现存最新投影（`scripts/lineage_probe.py`，输出 `evidence/lineage_probe.out`）：**8 个层评审 + 1 个行业复核**的现存投影都缺 `config/sectors/ai_hardware.yaml` 的新摘要；信息简报、基本面、技术面、宏观不受影响。
+- 原因：启用补丁改了 `sectors/ai_hardware.yaml`（L1 名单加 ANT），所有读它的任务的历史投影都落在旧摘要上。这与 11-25 层评审跑在未提交配置上的那次同类。
+
+后果：启用（16.2）合并之后，第一个决策周期要先**重算 8 个层评审和 1 个行业复核**，主理人才能通过谱系检查；单独拿现存投影跑 `ats chief run`（不经调度器重算）会被阻断，这是预期行为。近 10 天的历史用量：层分析师每次约 6–14 次请求、层轮动 1–2 次，合计每次不到 0.1 美元；主理人每天 1–2 次，每次约 17 万输入 token、约 0.03 美元。
+
 ## 15.1 阶段关口：全量回归（2026-12-07）
 
 测量：干净工作树，提交 368ffc7（ANT 第 1–14 组全部合入，含 16.3 之前），`PYTHONPATH=<工作树>/src`，用时 25 分 24 秒。结果文件在主目录 `var/test_runs/`：`ant-15.1-full.{log,xml}`；对比 `ant-15.1-compare.txt`（`compare_junit.py`，基线为 11-12 的 `switch-10-full.xml`：21 失败 / 3660 通过）。

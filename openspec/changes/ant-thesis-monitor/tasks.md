@@ -36,9 +36,7 @@
 
 ## 6. 风险项种子与命中键校验
 
-- [ ] 6.1 `config/pead/ANT.yaml` 增加 `risk_register_seed`；`build_register` 支持种子（规格 `agent/fundamental-pead`）。验证：测试"无基线时用种子初始化""模型不能改写种子的键与证伪条件"。
-- [ ] 6.2 用历史重大事件评审回放 `hit_items` 校验，统计不合规数量。验证：统计写入 `verification.md`，由用户决定直接拒绝还是先告警。
-- [ ] 6.3 按用户的决定上线校验。验证：测试"未登记键被拒绝并提示可用键""标为清单外的通过"。
+> 本组三项（2026-12-07 移至 `l1-model-layer-coverage` 第 2 组，用户决定提前单独做）。本 change 不再包含它们。
 
 ## 7. 集成核对
 

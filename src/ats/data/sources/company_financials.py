@@ -18,6 +18,9 @@ from ..structured import (
 
 
 COMPANYFACTS = "https://data.sec.gov/api/xbrl/companyfacts"
+# Forms whose XBRL facts are periodic financial statements (registration and
+# fee forms such as S-1 or S-8 carry only filing-fee facts).
+PERIODIC_FORMS = frozenset({"10-Q", "10-K", "20-F", "40-F", "6-K"})
 DEFEATBETA_STATEMENTS = (
     "https://huggingface.co/datasets/defeatbeta/yahoo-finance-data/resolve/main/data/"
     "US/stock_statement.parquet")
@@ -332,6 +335,18 @@ def _currency_and_unit(metric: str, xbrl_unit: str) -> tuple[str, str]:
     return "", raw
 
 
+def has_periodic_facts(payload: dict) -> bool:
+    """True when any fact in the payload comes from a periodic report."""
+    facts_root = payload.get("facts", {}) if isinstance(payload, dict) else {}
+    for concepts in (facts_root or {}).values():
+        for body in (concepts or {}).values():
+            for facts in ((body or {}).get("units", {}) or {}).values():
+                if any(str(fact.get("form", "")).upper() in PERIODIC_FORMS
+                       for fact in facts or []):
+                    return True
+    return False
+
+
 def parse_companyfacts(payload: dict, *, symbol: str) -> list[NativeRecord]:
     """Normalize only mapped concepts and retain the newest filed fact per period."""
     candidates: dict[tuple[str, str, str], tuple[tuple, NativeRecord]] = {}
@@ -348,8 +363,7 @@ def parse_companyfacts(payload: dict, *, symbol: str) -> list[NativeRecord]:
                 record_metric = metric or _DERIVED_INPUT_BASIS_METRIC[input_role]
                 currency, unit = _currency_and_unit(record_metric, xbrl_unit)
                 for fact in facts or []:
-                    if str(fact.get("form", "")).upper() not in {
-                            "10-Q", "10-K", "20-F", "40-F", "6-K"}:
+                    if str(fact.get("form", "")).upper() not in PERIODIC_FORMS:
                         continue
                     end = str(fact.get("end", ""))[:10]
                     if not end or fact.get("val") is None:
@@ -501,15 +515,27 @@ class SECCompanyFactsAdapter:
             records = [record for record in records if record.period >= since]
         headers = getattr(response, "headers", {}) or {}
         version = str(headers.get("etag") or headers.get("last-modified") or "")
+        # A newly listed issuer has Company Facts (registration filing fees) but no
+        # periodic report yet: that is "nothing new", not a failed fetch. An issuer
+        # with periodic facts that still yields no mapped record stays zero_match.
+        awaiting_first_periodic = not records and not has_periodic_facts(payload)
         coverage = {
             "first_period": records[0].period if records else "",
             "last_period": records[-1].period if records else "",
             "record_count": len(records), "cik": f"{int(cik):010d}",
             "entity_name": entity_name,
         }
+        if awaiting_first_periodic:
+            coverage["reason"] = "no_periodic_filing_yet"
+        if records:
+            status = IngestionStatus.SUCCEEDED
+        elif awaiting_first_periodic:
+            status = IngestionStatus.NO_CHANGE
+        else:
+            status = IngestionStatus.ZERO_MATCH
         return AdapterBatch(
             source_id=request.source_id, dataset_id=request.dataset_id,
-            status=IngestionStatus.SUCCEEDED if records else IngestionStatus.ZERO_MATCH,
+            status=status,
             fetched_at=fetched_at, records=records,
             artifacts=[AdapterArtifact(
                 payload=payload, query_scope={**request.query_scope, "entity": symbol},

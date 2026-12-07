@@ -227,6 +227,47 @@ def test_sec_missing_cik_is_no_coverage_not_wrong_entity(tmp_path):
     assert repo.observations() == []
 
 
+def _registration_only_companyfacts():
+    """A new IPO: Company Facts exists but holds only registration filing-fee facts."""
+    fee = {"units": {"USD": [
+        {"val": 1000, "end": "2026-10-26", "filed": "2026-10-26", "form": "S-1", "accn": "s1"},
+        {"val": 1200, "end": "2026-11-18", "filed": "2026-11-18", "form": "S-8", "accn": "s8"},
+    ]}}
+    return {"entityName": "Anthropic, PBC", "facts": {"ffd": {"FeeAmt": fee}}}
+
+
+def test_sec_issuer_without_periodic_report_is_no_change_not_zero_match(tmp_path):
+    repo = _repo(tmp_path)
+    adapter = SECCompanyFactsAdapter(
+        client=_SECClient(_registration_only_companyfacts(), symbol="ANT", cik=2130357),
+        clock=lambda: NOW)
+    request = FetchRequest(
+        source_id="sec_companyfacts", dataset_id="company_financials", entities=["ANT"])
+
+    batch = adapter.fetch(request)
+    result = IngestionPipeline(repo).run(adapter, request)
+
+    assert batch.status.value == "no_change" and batch.records == []
+    assert batch.provider_metadata["coverage"]["reason"] == "no_periodic_filing_yet"
+    assert result["status"] == "no_change"
+    assert repo.observations() == []
+
+
+def test_sec_issuer_with_periodic_facts_but_no_mapped_record_stays_zero_match(tmp_path):
+    payload = _registration_only_companyfacts()
+    payload["facts"]["dei"] = {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+        {"val": 10, "end": "2027-02-15", "filed": "2027-02-20", "form": "10-Q", "accn": "q1"}]}}}
+    adapter = SECCompanyFactsAdapter(
+        client=_SECClient(payload, symbol="ANT", cik=2130357), clock=lambda: NOW)
+    request = FetchRequest(
+        source_id="sec_companyfacts", dataset_id="company_financials", entities=["ANT"])
+
+    batch = adapter.fetch(request)
+
+    assert batch.status.value == "zero_match"
+    assert "reason" not in batch.provider_metadata["coverage"]
+
+
 def test_tsmc_official_release_parses_reported_quarter_only() -> None:
     records = parse_tsmc_quarterly_release(TSMC_Q2_RELEASE, published_at=NOW)
 

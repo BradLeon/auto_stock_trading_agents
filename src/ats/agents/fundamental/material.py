@@ -163,14 +163,48 @@ def build_register(store, symbol: str, *, rate=None, refreshed_with: str = "") -
 
 
 OFF_REGISTER = "清单外"
+LINE_PREFIXES = ("thesis", "falsifier")
 
 
-def unregistered_hits(hit_items: list[str], register: dict | None) -> list[str]:
-    """Hit items that are neither a key of the company's current register nor marked off-register ("清单外：…").
+class HitItemsRejected(ValueError):
+    """A material review named hit items outside the allowed vocabulary; the review is not published."""
 
-    Used to replay past reviews (l1-model-layer-coverage 2.4) before the check is enforced (2.5)."""
+
+def _label_and_text(hit: str) -> tuple[str, str]:
+    head, sep, text = hit.replace("：", ":").partition(":")
+    return (head.strip().lower(), text.strip()) if sep else ("", "")
+
+
+def unregistered_hits(hit_items: list[str], register: dict | None, dim_keys=()) -> list[str]:
+    """Hit items outside the four accepted forms (l1-model-layer-coverage 2.5, decided 2026-12-07):
+
+    * a key of the company's current risk register;
+    * a tracked expectation dimension of its thesis baseline (the earnings scorecard keys);
+    * a thesis or falsifier line, written `thesis: …` / `falsifier: …`;
+    * an off-register risk, written `清单外：…` with an explanation.
+    """
     keys = {str(item.get("key", "")).strip() for item in ((register or {}).get("payload") or {}).get("items") or []}
-    return [hit for hit in hit_items if str(hit).strip() not in keys and not str(hit).strip().startswith(OFF_REGISTER)]
+    keys |= {str(key).strip() for key in dim_keys or ()}
+    out = []
+    for hit in hit_items:
+        text = str(hit).strip()
+        label, rest = _label_and_text(text)
+        if text in keys or (rest and (label in LINE_PREFIXES or label == OFF_REGISTER)):
+            continue
+        out.append(hit)
+    return out
+
+
+def check_hit_items(symbol: str, hit_items: list[str], register: dict | None, dim_keys=()) -> None:
+    """Reject the review when any hit item is outside the accepted forms, naming the keys that would be accepted."""
+    bad = unregistered_hits(hit_items, register, dim_keys)
+    if not bad:
+        return
+    keys = [str(item.get("key", "")) for item in ((register or {}).get("payload") or {}).get("items") or []]
+    raise HitItemsRejected(
+        f"{symbol} material review rejected: hit items {bad} are not register keys, expectation dimensions, "
+        f"'thesis: …' / 'falsifier: …' lines or '{OFF_REGISTER}：…'. Register keys: {keys or '(none)'}; "
+        f"dimensions: {list(dim_keys or []) or '(none)'}")
 
 
 # --------------------------------------------------------------------------- material review
@@ -178,7 +212,9 @@ def unregistered_hits(hit_items: list[str], register: dict | None) -> list[str]:
 
 class MaterialReviewView(BaseModel):
     thesis_status: Literal["stable", "pressured", "falsified"]
-    hit_items: list[str] = Field(default_factory=list, description="Risk-item keys, thesis lines or falsifiers this touches")
+    hit_items: list[str] = Field(default_factory=list, description=(
+        "Each item exactly one of: a risk-register key; a tracked expectation dimension; 'thesis: <line>'; "
+        "'falsifier: <line>'; '清单外：<what and why>'. Anything else rejects the review"))
     expectation_effect: Literal["quarterly_numbers", "risk_premium", "none"]
     direction: Literal[-1, 0, 1]
     magnitude: float = Field(ge=0.0, le=3.0, description="0 none … 3 thesis-changing")
@@ -247,6 +283,7 @@ def run_material_pass(request, *, store=None, rate=None) -> dict:
     context = review_context(symbol, components, facts, baseline, register)
     rate = rate or (lambda ctx: run_structured(REVIEW_ROLE, MaterialReviewView, ctx, skill_slug=REVIEW_SKILL))
     view = rate(context)
+    check_hit_items(symbol, view.hit_items, register, baseline.get("dim_keys") or [])
     now = _now()
     confidence = min(view.confidence, NO_BASELINE_CONFIDENCE_CAP) if no_baseline else view.confidence
     review = {"entity": symbol, "event": components[0].get("cluster_key", ""), "component_refs": refs,

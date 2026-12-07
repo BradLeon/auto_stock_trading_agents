@@ -5,7 +5,13 @@ analyst rated, the facts they cite, the company's thesis narrative and tracked e
 baseline exists), and its company risk register.
 
 ## What you answer
-1. **What it touches** (`hit_items`): the risk-register keys, thesis lines or falsifiers this event bears on.
+1. **What it touches** (`hit_items`): what this event bears on. Write every item in exactly one of these forms:
+   - a risk-register key, copied exactly as listed (e.g. `1a`, `key_person`);
+   - a tracked expectation dimension, copied exactly as listed (e.g. `gross_margin`);
+   - `thesis: <the thesis line, quoted or briefly restated>`;
+   - `falsifier: <the falsifier>`;
+   - `清单外：<the risk and why it matters>` for a company risk the register does not list yet.
+   Any other item (an invented key, a bare sentence) makes the review rejected and unpublished.
 2. **Thesis status**: `stable` (nothing load-bearing moved), `pressured` (a load-bearing assumption is now in doubt),
    `falsified` (a stated falsifier has occurred).
 3. **Expectation effect**: `quarterly_numbers` when the next reported figures (revenue, margin, guidance) should

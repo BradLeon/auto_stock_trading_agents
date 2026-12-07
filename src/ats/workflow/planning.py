@@ -433,6 +433,28 @@ def _scopes(task_id: str, requested_scope: ProjectionScope, config_dir: Path) ->
     raise ContractError(f"no scope resolver is registered for {task_id!r}")
 
 
+def _config_scope_id(scope: ProjectionScope, task_inputs: dict[str, Any] | None) -> str:
+    """The id that names a Layer / Sector task's config file: the sector, never a layer key.
+
+    A layer-scoped request names its sector in `task_inputs` (as `_layer_adapter` reads it). Using the layer key
+    made `sectors/<layer>.yaml` — a file that does not exist — so single-layer reviews recorded no sector config:
+    the Sector review rejected them as `input_refs_changed` and recomputed the same Layers (11-27: seven of them),
+    and the Chief cannot read them as built from the current config (chief-daily 11-28 fix).
+    """
+    if scope.kind != "layer":
+        return scope.id
+    inputs = task_inputs or {}
+    by_scope = inputs.get("by_scope")
+    scoped = by_scope.get(scope.key) if isinstance(by_scope, dict) else None
+    if isinstance(scoped, dict):
+        scoped = scoped.get("layer-review", scoped)
+    for source in (scoped, inputs.get("layer-review")):      # the Dispatcher's precedence (`_task_inputs`)
+        if isinstance(source, dict) and source.get("sector"):
+            # Spelled as a sector scope spells it, so both plans record the same path.
+            return ProjectionScope(kind="sector", id=source["sector"]).id
+    return ""
+
+
 def _config_paths(task_ids: Iterable[str], scope_id: str,
                   brief_entities: Iterable[str]) -> set[str]:
     """Config files (relative to config/) that these tasks read."""
@@ -487,7 +509,8 @@ def task_config_hashes(plan: WorkflowPlan, task_id: str,
     ordered = task_registry().resolve_order((task_id,))
     entities = ([scope.id] if scope is not None and scope.kind == "entity"
                 else [t.scope.id for t in plan.tasks if t.task_id == "information-brief"])
-    wanted = {f"config/{path}" for path in _config_paths(ordered, plan.request_scope.id, entities)}
+    sector = _config_scope_id(plan.request_scope, plan.task_inputs)
+    wanted = {f"config/{path}" for path in _config_paths(ordered, sector, entities)}
     return {path: digest for path, digest in plan.source_config_hashes.items() if path in wanted}
 
 
@@ -553,7 +576,7 @@ def build_plan(*, requested_tasks: Iterable[str], scope: ProjectionScope,
 
     brief_entities = ([target.id for target in _scopes("information-brief", scope, root)]
                       if "information-brief" in ordered_task_ids else [])
-    source_paths = _config_paths(ordered_task_ids, scope.id, brief_entities)
+    source_paths = _config_paths(ordered_task_ids, _config_scope_id(scope, task_inputs), brief_entities)
     for rel_path in sorted(source_paths):
         if rel_path in source_hashes:
             continue

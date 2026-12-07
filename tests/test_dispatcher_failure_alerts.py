@@ -159,3 +159,22 @@ def test_a_chief_daily_left_for_manual_review_alerts_with_its_reason(monkeypatch
     [(title, body)] = pushed
     assert "转人工复核" in title
     assert "chief-20261118-144500" in body and "execution_quote_source_timestamp_missing" in body
+
+
+def test_the_alert_names_the_exception_not_the_note_langgraph_appends(pushed):
+    """11-27: the alert said only "During task with name 'assemble_context' and id ..."."""
+    exc = ValueError("fixed input/vintage lineage differs: layer-review:L3_dc_power")
+    exc.add_note("During task with name 'assemble_context' and id '752c3ab9'")
+    alerts.trade_workflow_failed("chief-daily", None, exc)
+
+    [(_, body)] = pushed
+    assert "ValueError: fixed input/vintage lineage differs: layer-review:L3_dc_power" in body
+    assert "During task with name" not in body
+
+
+def test_a_failed_overnight_cancel_is_reported_with_its_error(pushed):
+    """12-04: TWS was down at the session-end cancel and the alert itself raised NameError, so nothing was sent."""
+    alerts.overnight_cancel_failed(exc=ConnectionRefusedError(61, "Connect call failed"))
+
+    [(title, body)] = pushed
+    assert "隔夜挂单未撤净" in title and "ConnectionRefusedError: [Errno 61] Connect call failed" in body

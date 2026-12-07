@@ -77,7 +77,7 @@ def assemble_context(state: ChiefDecisionState) -> dict:
     read = current_read_context()
     snapshot, detail = assemble.build_chief_snapshot(
         store, at=read.cutoff if read else state.as_of, query_plan=selected_plan,
-        projection_manifest=requirements.get("manifest"))
+        projection_manifest=requirements.get("manifest"), config_refs=dr.config_refs_by_scope(plan))
     dr.attach(snapshot, requirements, detail)
     out["research_snapshot"] = snapshot.to_payload()
     if not snapshot.complete:

@@ -1,7 +1,7 @@
 import pytest
 
 from ats.agent.task_projection import ProjectionScope
-from ats.workflow.planning import (build_plan, task_registry,
+from ats.workflow.planning import (build_plan, task_config_hashes, task_registry,
                                    validate_task_registry)
 from ats.workflow.run_contracts import (ContractError, TaskRegistry, TriggerContext,
                                         WorkflowTaskSpec)
@@ -60,6 +60,21 @@ def test_ai_hardware_decision_plan_fans_out_and_pins_exact_dependency_instances(
         assert info.scope.key == fundamental.scope.key
     assert plan.profile_version == "1"
     assert plan.source_config_hashes["config/sectors/ai_hardware.yaml"]
+
+
+@pytest.mark.parametrize("task_inputs", [
+    {"layer-review": {"sector": "ai_hardware"}},
+    {"by_scope": {"layer:L1_app": {"layer-review": {"sector": "ai_hardware"}}}},
+])
+def test_a_single_layer_plan_records_the_same_config_lineage_as_the_sector_plan(task_inputs):
+    common = {"trigger": _scheduled(), "as_of": "2026-09-24T00:00:00+00:00", "run_id": "r1"}
+    layer = ProjectionScope(kind="layer", id="L1_app")
+    sector = build_plan(requested_tasks=("sector-review",),
+                        scope=ProjectionScope(kind="sector", id="ai_hardware"), **common)
+    single = build_plan(requested_tasks=("layer-review",), scope=layer, task_inputs=task_inputs, **common)
+    expected = task_config_hashes(sector, "layer-review", layer)
+    assert "config/sectors/ai_hardware.yaml" in expected
+    assert task_config_hashes(single, "layer-review", layer) == expected
 
 
 def test_partial_analysis_cannot_enter_decision_cycle():

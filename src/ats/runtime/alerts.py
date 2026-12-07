@@ -9,7 +9,6 @@ second one.
 from __future__ import annotations
 
 import logging
-import traceback
 from datetime import datetime
 
 log = logging.getLogger("ats.dispatcher")
@@ -32,7 +31,9 @@ def _when(planned: datetime | None) -> str:
 
 def trade_workflow_failed(workflow_id: str, planned: datetime | None, exc: BaseException) -> None:
     """A trade workflow (chief-daily, clerk-daily) raised: no cycle, no report."""
-    last = traceback.format_exception_only(type(exc), exc)[-1].strip()
+    # Not the last traceback line: LangGraph attaches a note ("During task with name ...") that comes after the
+    # exception, and that note was all the 11-27 alert said.
+    last = f"{type(exc).__name__}: {exc}".strip()
     _push(f"⚠️ {workflow_id} 失败（{_when(planned)}）",
           f"{workflow_id} 本轮异常中止，没有产出报告。\n原因：{last}\n详见 var/logs/dispatcher.err.log。")
 
@@ -54,7 +55,7 @@ def chief_manual_review(planned: datetime | None, result: dict) -> None:
 def overnight_cancel_failed(*, result: dict | None = None, exc: BaseException | None = None) -> None:
     """The session-end cancel (03:40 New York) could not cancel every overnight order: it may fill on a stale basis."""
     if exc is not None:
-        last = traceback.format_exception_only(type(exc), exc)[-1].strip()
+        last = f"{type(exc).__name__}: {exc}".strip()
         body = f"隔夜时段收盘前撤单没有完成，可能仍有隔夜挂单。\n原因：{last}\n请在 TWS 里核对并手动撤单。"
     else:
         left = "；".join(f"{r.get('symbol')} {r.get('order_ref')}（{r.get('status')}）"

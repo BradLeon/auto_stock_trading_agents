@@ -307,9 +307,31 @@ def _latest_row(store, *, role: str, scope, projection_id: str = "",
                            require_usable=False)
 
 
+def _latest_row_for_config(store, *, role: str, scope, required: set[str]) -> dict | None:
+    """The newest published projection built from the configuration the plan freezes, else the newest one.
+
+    "Newest" alone is not enough: on 11-25 a Layer review ran while `config/sectors/ai_hardware.yaml` carried an
+    uncommitted edit, the 11-27 Sector review rejected it as `input_refs_changed` and reused the older one, and the
+    Chief picked the newer by time and aborted at the lineage check (chief-daily 11-27). When nothing matches, the
+    newest row is returned unchanged so `decision_requirements.validate` still refuses it.
+    """
+    latest = _latest_row(store, role=role, scope=scope)
+    if not required or latest is None or required <= set(_envelope_from_row(latest, scope).input_refs):
+        return latest
+    for row in store.task_projection_envelopes(agent_role=role, scope_kind=scope.kind, scope_id=scope.id,
+                                               status="published", limit=50):
+        envelope = _envelope_from_row(row, scope)
+        if required <= set(envelope.input_refs):
+            log.warning("%s %s: newest projection %s was built from other config; reading %s (as of %s)",
+                        role, scope.key, latest["projection_id"][:12], envelope.projection_id[:12], envelope.as_of)
+            return _latest_row(store, role=role, scope=scope, projection_id=envelope.projection_id,
+                               content_hash=envelope.content_hash)
+    return latest
+
+
 def scan_projection_scopes(store, *, at=None,
                            projection_manifest: list[dict] | None = None,
-                           query_plan=None) -> list[dict]:
+                           query_plan=None, config_refs: dict | None = None) -> list[dict]:
     """Per (task, scope) projection state — the fine-grained gap detail.
 
     `status` speaks the snapshot vocabulary: `fresh` (usable), `missing`,
@@ -331,8 +353,9 @@ def scan_projection_scopes(store, *, at=None,
         for scope in plan["scopes"]:
             references = (manifest.get((plan["role"], scope.kind, scope.id), [])
                           if manifest is not None else [None])
+            required = (config_refs or {}).get((plan["role"], scope.kind, scope.id), set())
             if manifest is None and plan["role"] == "fundamental_expectation_update":
-                latest = _latest_row(store, role=plan["role"], scope=scope)
+                latest = _latest_row_for_config(store, role=plan["role"], scope=scope, required=required)
                 if latest and latest.get("agent_run_id"):
                     refs = routine_producer_refs(store, latest, scope)
                     valid = bool(refs)
@@ -347,11 +370,14 @@ def scan_projection_scopes(store, *, at=None,
             first_of_scope = len(detail)
             for selected in references or [None]:
                 projection_id = str(selected.get("projection_id", "")) if selected else ""
-                row = (_latest_row(store, role=plan["role"], scope=scope,
-                                   projection_id=projection_id,
-                                   content_hash=str(selected.get("content_hash", "")
-                                                    if selected else ""))
-                       if manifest is None or selected else None)
+                if manifest is None and not projection_id:
+                    row = _latest_row_for_config(store, role=plan["role"], scope=scope, required=required)
+                else:
+                    row = (_latest_row(store, role=plan["role"], scope=scope,
+                                       projection_id=projection_id,
+                                       content_hash=str(selected.get("content_hash", "")
+                                                        if selected else ""))
+                           if manifest is None or selected else None)
                 if row is None:
                     detail.append({"task_id": task_id, "role": plan["role"],
                                    "scope": scope.key, "status": "missing",
@@ -458,7 +484,7 @@ def _align_briefs_to_fundamental(store, detail: list[dict], *, at=None) -> list[
 
 def build_chief_snapshot(store, *, at=None,
                          projection_manifest: list[dict] | None = None,
-                         query_plan=None) -> tuple[Any, list[dict]]:
+                         query_plan=None, config_refs: dict | None = None) -> tuple[Any, list[dict]]:
     """The chief's research snapshot (7.1) plus its per-scope detail.
 
     Multi-scope categories are satisfied only when every scope is fresh; the
@@ -476,8 +502,8 @@ def build_chief_snapshot(store, *, at=None,
         return ProjectionScope(kind=kind, id=ident)
 
     plan = query_plan if query_plan is not None else projection_query_plan()
-    detail = scan_projection_scopes(store, at=at,
-                                    projection_manifest=projection_manifest, query_plan=plan)
+    detail = scan_projection_scopes(store, at=at, projection_manifest=projection_manifest, query_plan=plan,
+                                    config_refs=config_refs)
     if projection_manifest is None:
         detail = _align_briefs_to_fundamental(store, detail, at=at)
     envelopes: dict[str, Any] = {}

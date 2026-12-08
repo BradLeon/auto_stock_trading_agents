@@ -332,6 +332,22 @@ def _current_quarter(document: FactSetPDF, *, semantic: bool = False) -> str:
     return normalize_quarter(match.group(1)) if match else ""
 
 
+def _scorecard_quarter(document: FactSetPDF) -> str:
+    """Quarter named by the title page's "Earnings Scorecard: For Qn YYYY" heading.
+
+    Once a season is nearly over the report moves growth to the next quarter while the
+    scorecard (and its "with 99% ... reporting actual results") still describes the
+    finished one (2026-12-04: Scorecard Q3 2026, Growth Q4 2026). Falls back to the
+    growth quarter when the heading is absent, as in reports where both agree.
+    """
+    titles = [page.text for page in document.pages
+              if 'EARNINGS INSIGHT' in page.text.upper()
+              and 'Key Metrics' in page.text and 'Earnings Scorecard:' in page.text]
+    first = titles[0] if len(titles) == 1 else (document.pages[0].text if document.pages else "")
+    match = re.search(r"Earnings Scorecard:\s*For\s*(Q\s*[1-4]\s*20\s*\d{2})", first, re.I)
+    return normalize_quarter(match.group(1)) if match else _current_quarter(document)
+
+
 def _number(token: str) -> int:
     normalized = token.strip().lower()
     return _WORD_NUMBER.get(normalized, int(normalized) if normalized.isdigit() else -1)
@@ -424,7 +440,7 @@ def extract_revision_breadth(document: FactSetPDF,
 
 def extract_scorecard(document: FactSetPDF, run: FactSetExtractionRun) -> TextExtractorResult:
     result = TextExtractorResult(name="scorecard")
-    quarter = _current_quarter(document)
+    quarter = _scorecard_quarter(document)
     specs = (
         ("reporting_coverage", "earnings.reporting.coverage", MetricGroup.COVERAGE,
          r"(?P<value>\d{1,3})\s*%\s+of\s+(?:the\s+)?(?:companies\s+in\s+the\s+)?S&P\s*500\s+(?:companies\s+)?(?:reporting|have\s+reported)\s+actual\s+results"),

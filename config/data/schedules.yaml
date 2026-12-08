@@ -685,11 +685,15 @@ derived:
       # each entity is its own lease source. With a shared `chain_l1_governed_observers` name every scheduled run
       # was refused ("requires an active managed-queue lease") from 10-26 on and L1 evidence stopped at 10-25.
       source: chain_l1_governed_observers
-      entities: [l1_ai_production_adoption, l1_frontier_labs_commercialization, l1_frontier_raw_capability]
+      # 2026-12-08: + the two direct L1 readers (three-lab cross-section, unit economics).
+      entities: [l1_ai_production_adoption, l1_frontier_labs_commercialization, l1_frontier_raw_capability,
+                 l1_frontier_lab_competition, l1_model_unit_economics]
       entity_sources:
         l1_ai_production_adoption: l1_ai_production_adoption
         l1_frontier_labs_commercialization: l1_frontier_labs_commercialization
         l1_frontier_raw_capability: l1_frontier_raw_capability
+        l1_frontier_lab_competition: l1_frontier_lab_competition
+        l1_model_unit_economics: l1_model_unit_economics
       schedule: daily
       at: "09:00"
       timezone: UTC

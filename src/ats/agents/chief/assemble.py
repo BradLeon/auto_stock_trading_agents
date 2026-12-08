@@ -808,12 +808,16 @@ def projection_context_block(detail: list[dict], focus: dict | None = None,
             if payload.get("layers"):
                 head += (f" · {len(payload['layers'])} 层 / {len(payload.get('names', []))} 个标的"
                          + ("" if payload.get("rotation_available") in (None, True) else " · 轮动合成不可用"))
-            calls, no_call = [], []
+            calls, no_call, by_evidence = [], [], []
             for n in payload.get("names") or []:
+                if n.get("basis") == "证据读数":
+                    by_evidence.append(f"{n['layer']} {n['symbol']} 第{n.get('rank')}/{n.get('ranked')}")
                 if n.get("basis") == "非量化":
                     calls.append(f"{n['layer']} {n['symbol']} {n.get('view') or '—'}")
                 elif n.get("basis") == "无判断":
                     no_call.append(f"{n['layer']} {n['symbol']}")
+            if by_evidence:  # L1 (12-08): ranked by the cross-section claim readings, not financials
+                head += f"\n    层内排名依据截面命题读数（非财务）：{'、'.join(by_evidence)}"
             if calls:        # unsized since 12-08: a call, not a weight
                 head += f"\n    无截面成员（层分析师判断，不给权重）：{'、'.join(calls)}"
             if no_call:

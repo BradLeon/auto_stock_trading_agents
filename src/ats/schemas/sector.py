@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -90,6 +91,11 @@ class SectorLayer(BaseModel):
     # symbols ranked ALONGSIDE this layer in the cross-section but whose risk-layer
     # membership lives elsewhere (e.g. MRVL: risk=L4, but an L3-optical peer).
     cohort_extra: list[str] = Field(default_factory=list)
+    # Where the names inside this layer get their relative-strength rank (sector allocation, Chief rebalance hints).
+    # `financial` (default): the financial cross-section basket.  `evidence_readings`: the layer's cross-section
+    # (`kind: relative`) claim readings -- for a layer whose members have no comparable financials (L1, 12-08:
+    # ANT has no filings yet, OpenAI is unlisted, GOOG's statements mix search, cloud, Android and TPU).
+    name_ranking: Literal["financial", "evidence_readings"] = "financial"
     # subgroup -> curated KB note path (repo-relative or absolute) for the structure
     # analyst (v2 qualitative overlay). e.g. {光互联: config/knowledge/光互联.md}
     structure_notes: dict[str, str] = Field(default_factory=dict)
@@ -319,6 +325,9 @@ class LayerVerdict(BaseModel):
     # Falsifiable observations that would flip this call; checked off next round.
     reversal_triggers: list[str] = Field(default_factory=list)
     name_calls: list[LayerNameCall] = Field(default_factory=list)
+    # The layer projection's evidence-reading cross-section rows ({symbol, rank, standing, basis, ...}); read by the
+    # sector allocation only for a layer whose `name_ranking` is `evidence_readings`. Never produced by the model.
+    evidence_ranking: list[dict] = Field(default_factory=list)
     # False when the cohort was too small to standardise (see cross_section._zscores).
     cross_section_applicable: bool = True
     # False when the layer declares no claims at all. Distinct from "claims exist but

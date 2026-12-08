@@ -88,6 +88,10 @@ def layer_hints(allocation: dict | None, review, *, now: datetime, resolve=None)
     """The block text. States why no hint is given instead of guessing from an older book."""
     if not allocation or not allocation.get("layers"):
         return "（行业配置不可用：不给层级调仓提示）"
+    if any(n.get("basis") == "quant" for n in allocation.get("names") or []) and \
+            not any(n.get("rank") for n in allocation.get("names") or []):
+        # Published before names were ranked (12-08): every held name would read as "no cross-section".
+        return "（行业配置发布于层内排名上线之前，没有层内排名：不给层级调仓提示，等下一次行业复核）"
     if review is None:
         return "（本周期没有风控审查：不给层级调仓提示）"
     as_of = review.as_of if review.as_of.tzinfo else review.as_of.replace(tzinfo=now.tzinfo)

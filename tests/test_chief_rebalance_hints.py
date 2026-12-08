@@ -99,3 +99,8 @@ def test_no_hint_without_a_current_review_or_an_allocation():
     assert "没有风控审查" in layer_hints(ALLOC, None, now=NOW)
     assert "已超过 1 天" in layer_hints(ALLOC, _review([], [], age=timedelta(days=2)), now=NOW)
     assert "行业配置不可用" in layer_hints(None, _book(), now=NOW)
+
+
+def test_an_allocation_published_before_ranking_gives_no_hint():
+    old = {"layers": ALLOC["layers"], "names": [{"symbol": "GOOG", "layer": "L1_app", "basis": "quant", "weight": 0.15}]}
+    assert "没有层内排名" in layer_hints(old, _book(), now=NOW)

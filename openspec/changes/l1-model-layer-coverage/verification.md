@@ -22,7 +22,7 @@
 - 3.1（2026-12-07）：`tests/test_risk_layer_split.py` 7 项通过；风控 / 订单审查 / 风控日报 / 行业配置相关 92 项通过。
   - 一只标的在风控日报里仍是一行（真实敞口表不重复计），行内标注各层比例；层权重、层破限、订单的层增量边界按比例计算。
   - 层键写错或比例不为 1 时，风控规则加载失败（不会静默把那部分敞口漏出层上限）。
-- 3.2 拆层前后层暴露对比（待用户确认）：
+- 3.2 拆层前后层暴露对比（2026-12-07 用户确认同意）：
 
   基于生产最近一份风控评估 2026-12-03T13:00 UTC（净值 210,225）的持仓，只改归层与 L1 上限重算；配置结论沿用当时的。
   
@@ -40,3 +40,25 @@
   - 影响：`risk.yaml` 的层上限段与 `ai_hardware.yaml` 都变了，层评审 8 层与行业配置的谱系随之变化。合并进主工作树后，下一次主理人运行会要求先重跑层评审与行业配置（`tests/test_risk_lineage_tiering.py` 已按此改写）。
 - 3.3：L5 名单加 GOOG（注明只有 TPU 部分属于本层），配置加载通过。
 - 定向测试中另有 17 个失败（`test_phase_f_research_gate` 14、`test_config_lineage_content_hash` 1、`test_layer_risk_and_events` 1、`test_workflow_planning` 1），在基线 d2b56ac 的干净工作树上同样失败，非本 change 引入。
+
+## 12-07 晚间：定稿、生产写入与第一段合并
+
+- 2.2：用户 12-07 确认六项种子（1a、1b、2a、2b、3、4）文字定稿，以 `config/pead/ANT.yaml` 为准。
+- 1.3：12-07 21:00（北京时间）经用户批准，用 `ats events register-index` 写入生产日历 `var/data.sqlite`：
+  事件 `index_inclusion:ANT:NDX`，宣布 2026-12-03 / 调仓 2026-12-18 / 生效 2026-12-21，
+  来源 https://www.nasdaq.com/articles/anthropic-set-join-nasdaq-100-heres-what-it-means-stock ；写入前备份于
+  `var/backups/l1-merge-20261207/data.sqlite.before-register`。从生产库渲染主理人"日历事件（只显示）"块已含该事件。
+  已核对：12-07 21:28 主理人周期 chief-20261207-132845 的上下文含"日历事件（只显示）"块（166 字，dispatcher.err.log 21:29:55）。
+- 2.3：经用户批准在生产初始化 ANT 风险项清单，1 次请求（fundamental_risk_register，deepseek-v4.1-flash，
+  1693/844 token，$0.00053）。清单 `seeded=true`，含 1a–4 六项；判读：2a 未触及，其余 5 项未知（材料不含相关披露）。
+- 2.6：第一段（至 097fcfc）以合并提交 9db7eb7 进入主工作树 `feat/provenance-observability`。
+  合并前在临时工作树模拟"第一段 + 主目录他人未提交改动"，15 个定向测试文件 170 项通过，唯一失败
+  `test_workflow_planning::test_ai_hardware_decision_plan_fans_out_and_pins_exact_dependency_instances` 为既有失败。
+  他人未提交改动经 `--autostash` 原样保留，另备份于 `var/backups/l1-merge-20261207/`。合并后重启调度进程加载新代码。
+- 第三段（347293b，拆层与 L1 15%）未合并：合并会改变层评审与行业配置的谱系，需先报告重跑请求数。
+- 2.5（12-07 21:15）：用户决定登记键、预期维度键、`thesis:` / `falsifier:` 行三类都算有效命中（另加 `清单外：…`），
+  不合规直接拒收。实现于 feat/l1-hit-check（56c0a07），合并提交 bd599a0 进主工作树并重启调度。
+  - 拒收为普通 ValueError，调度不重试，不会多发请求；错误信息列出不合规项、可用键与维度。
+  - 生产库只读副本重放 67 份历史评审：按新规则 9 份会被拒收（20/459 项；NVDA 2、ASML 2、TSLA 2、GOOG 1、AVGO 1、COHR 1），
+    不合规项主要是 `expectation: …` 写法与无前缀的中文句子；评审 skill 已写明四种合法写法。
+  - 定向测试：工作树 17 项、主工作树（含他人未提交改动）28 项通过。

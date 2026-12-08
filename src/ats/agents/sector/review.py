@@ -480,9 +480,10 @@ def _evidence_ranked(v, members: list[str]) -> tuple[list[dict], list[str]]:
     out = []
     for r in mine:
         rank = 1 + sum(1 for other in mine if _STANDING_ORDER[other["standing"]] > _STANDING_ORDER[r["standing"]])
+        # The comparison goes first: the name entry keeps 200 characters, and a long reading reason cut it off.
         reason = f"截面读数 {_STANDING_CN[r['standing']]}（{r.get('basis') or '—'}）：{r.get('reason') or ''}"
         out.append({"symbol": str(r["symbol"]).upper(), "rank": rank, "ranked": len(mine),
-                    "rationale": reason + (f"；{context}" if context else "")})
+                    "rationale": (f"{context}。" if context else "") + reason})
     return out, [str(r["symbol"]).upper() for r in mine]
 
 

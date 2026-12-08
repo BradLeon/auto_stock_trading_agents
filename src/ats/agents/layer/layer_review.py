@@ -315,7 +315,9 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
                                  "self_reported_only": bool(c.self_reported_only)} for c in calls]
     if readings:
         extras["cross_section_basis"] = "evidence_readings"
-        extras["cross_section_coverage"] = f"{len(readings)}/{len(members)} members read" if members else ""
+        # Members only: a cohort peer that is not on the roster (OpenAI) is read but is not a member.
+        read = sum(1 for m in members if m in readings)
+        extras["cross_section_coverage"] = f"{read}/{len(members)} members read" if members else ""
     return extras
 
 

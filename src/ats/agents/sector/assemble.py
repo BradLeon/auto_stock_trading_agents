@@ -488,6 +488,24 @@ def _demand_lines(layer, claim, a) -> list[str]:
     return out
 
 
+def _cohort_label(layer, entity: str) -> str:
+    """The reading's entity with the security it stands for. Evidence is keyed by the company (ANTHROPIC), the
+    roster by the security (ANT); shown only the company name, the 12-08 L1 analyst wrote that Anthropic was
+    unlisted and GOOG the layer's only tradable name."""
+    from ...config import ledger_entity
+
+    entity = (entity or "").upper()
+    symbols = [t.symbol.upper() for t in getattr(layer, "tickers", None) or []]
+    if entity in symbols:
+        return entity
+    member = next((sym for sym in symbols if ledger_entity(sym).upper() == entity), "")
+    if member:
+        return f"{entity}（即本层成员 {member}，已上市可交易）"
+    if entity in {str(p).upper() for p in getattr(layer, "private", None) or []}:
+        return f"{entity}（未上市，只作比较）"
+    return entity
+
+
 def _pricing_lines(layer, claim, a, standing_cn, basis_cn) -> list[str]:
     """One comparison table per claim — never N independent per-name assertions.
 
@@ -499,7 +517,7 @@ def _pricing_lines(layer, claim, a, standing_cn, basis_cn) -> list[str]:
     out = [f"- [{layer.key}] {claim.statement}",
            "", "  | 公司 | 位置 | 依据强度 | 说话人 | 判读理由 |", "  |---|---|---|---|---|"]
     for r in a.entity_readings:
-        out.append(f"  | **{r.entity}** | {standing_cn.get(r.standing, r.standing)} "
+        out.append(f"  | **{_cohort_label(layer, r.entity)}** | {standing_cn.get(r.standing, r.standing)} "
                    f"| {basis_cn.get(r.basis, r.basis)} | {', '.join(r.speakers) or '—'} "
                    f"| {r.reason or '—'} |")
     graded = [r for r in a.entity_readings if r.standing != "unknown"]

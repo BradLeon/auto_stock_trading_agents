@@ -149,3 +149,6 @@
   行业配置 L1 超配 15%，名称 ANT 第 1/2、GOOG 第 2/2（basis 证据读数）。报告：Obsidian `L1层分析-基座模型-2026-12-08.md`。
 - 发现：层分析师摘要误写"Anthropic 未上市、仅 GOOG 可交易"（截面块只给 ANTHROPIC 实体名）；名称理由截 200 字
   使 ANT 丢失对照段；覆盖率"3/2 members read"把非成员算入。待修。
+- 已修（用户 12-08 决定只修不重跑，下次周度复核生效）：截面证据块把 ANTHROPIC 标为"即本层成员 ANT，已上市可交易"、
+  OPENAI 标为"未上市，只作比较"；名称理由把对照放在前面；覆盖率只数成员。定向测试通过；
+  test_layer_risk_and_events 1 项因 event-impact-routing 归档后缺 pending 文件失败，为既有问题。

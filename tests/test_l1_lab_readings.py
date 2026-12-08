@@ -127,3 +127,22 @@ def test_l1_declares_the_three_questions_and_ranks_by_evidence():
     assert all(c.direct for c in relative.concepts)
     assert claims["ai_model_unit_economics"].kind == "common"
     assert "可持续" in claims["ai_frontier_labs_commercialization"].statement
+
+
+def test_a_reading_names_the_security_it_stands_for_and_flags_the_unlisted_peer():
+    from ats.agents.sector.assemble import _cohort_label
+    from ats.config import load_sector_config
+
+    layer = next(item for item in load_sector_config("ai_hardware").layers if item.key == "L1_app")
+    assert _cohort_label(layer, "ANTHROPIC") == "ANTHROPIC（即本层成员 ANT，已上市可交易）"
+    assert _cohort_label(layer, "GOOG") == "GOOG"
+    assert _cohort_label(layer, "OPENAI") == "OPENAI（未上市，只作比较）"
+
+
+def test_the_peer_comparison_survives_the_rationale_cap():
+    long_reason = "很长的判读理由" * 60
+    review = _review([{"symbol": "OPENAI", "standing": "neutral", "basis": "self_reported"},
+                      {"symbol": "ANT", "standing": "strong", "basis": "corroborated", "reason": long_reason}])
+    out = allocation_extras(review, {"L1_app": 0.15}, {}, members={"L1_app": ["GOOG", "ANT"]},
+                            rankings={"L1_app": "evidence_readings"})
+    assert _names(out)["ANT"]["rationale"].startswith("对照 OPENAI 中性")

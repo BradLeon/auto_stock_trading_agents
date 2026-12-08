@@ -155,6 +155,7 @@ class SymbolLayer(BaseModel):
     label: str = "未分层"
     weight: float = 0.0
     sec_type: str = "STK"
+    split: dict[str, float] = Field(default_factory=dict)   # layer → fraction when attributed to several layers
 
 
 class Breach(BaseModel):

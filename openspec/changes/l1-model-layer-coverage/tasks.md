@@ -19,9 +19,9 @@
 
 ## 3. 按比例归层与 L1 上限
 
-- [ ] 3.1 `risk.yaml` 支持 `instruments.<SYM>.layer_split`，与 `layer_key` 互斥、比例合计为 1；风控层暴露与订单层增量按比例计算（规格 `sector/chain-layers`）。验证：测试覆盖"GOOG 30/50/20 的层暴露""买单使某一层越限""比例错误时加载失败""单票上限仍按整只计算"。
-- [ ] 3.2 写入 GOOG `layer_split: {L1_app: 0.3, L2_cloud: 0.5, L5_chip_design: 0.2}`；L1 `weight_cap` 0.10 → 0.15；改写 L1 注释（删除"本层只有 ANT""有意不声明"等说法）。验证：配置加载测试；用最近一份组合快照生成拆层前后的层暴露对比表，写入 `verification.md`，由用户确认。
-- [ ] 3.3 `ai_hardware.yaml` 的 L5 名单加 GOOG，备注只对应 TPU 部分、截面财务含集团其他业务。验证：配置加载与截面测试通过。
+- [x] 3.1 `risk.yaml` 支持 `instruments.<SYM>.layer_split`，与 `layer_key` 互斥、比例合计为 1；风控层暴露与订单层增量按比例计算（规格 `sector/chain-layers`）。验证：测试覆盖"GOOG 30/50/20 的层暴露""买单使某一层越限""比例错误时加载失败""单票上限仍按整只计算"。
+- [x] 3.2 写入 GOOG `layer_split: {L1_app: 0.3, L2_cloud: 0.5, L5_chip_design: 0.2}`；L1 `weight_cap` 0.10 → 0.15；改写 L1 注释（删除"本层只有 ANT""有意不声明"等说法）。验证：配置加载测试；用最近一份组合快照生成拆层前后的层暴露对比表，写入 `verification.md`，由用户确认。
+- [x] 3.3 `ai_hardware.yaml` 的 L5 名单加 GOOG，备注只对应 TPU 部分、截面财务含集团其他业务。验证：配置加载与截面测试通过。
 
 ## 4. 行业配置名称权重
 

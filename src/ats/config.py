@@ -645,7 +645,15 @@ def load_instrument_risk_registry():
     from .schemas.instruments import InstrumentRiskRegistry
 
     raw = _load_risk_yaml()
-    return InstrumentRiskRegistry.model_validate({"instruments": raw.get("instruments", {})})
+    registry = InstrumentRiskRegistry.model_validate({"instruments": raw.get("instruments", {})})
+    split_keys = {key for meta in registry.instruments.values() for key in meta.layer_split}
+    if split_keys:
+        # A misspelt layer would otherwise drop that share of exposure out of every layer cap.
+        known = {layer.key for name in (raw.get("sector_layer_caps") or {"ai_hardware": {}})
+                 for layer in load_sector_config(name).layers}
+        if unknown := sorted(split_keys - known):
+            raise ValueError(f"risk.yaml instruments layer_split names unknown layers: {unknown}")
+    return registry
 
 
 def load_risk_policy():

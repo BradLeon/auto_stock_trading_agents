@@ -439,14 +439,20 @@ def _override_directive(review: RiskReview, state: str) -> RiskDirective:
 
 def _layer_increment_boundary(layer_key: str, post_review: RiskReview,
                               decision: TradeDecision) -> float | None:
-    """Max notional this order could have while keeping the layer under its cap."""
+    """Max notional this order could have while keeping the layer under its cap.
+
+    An instrument split across layers (risk.yaml `layer_split`) adds only its fraction to this layer, so the
+    notional that fills the remaining room is that room divided by the fraction."""
     layer = next((l for l in post_review.chain_layers if l.key == layer_key), None)
     if layer is None or layer.cap is None or not post_review.net_liquidation \
             or not layer.cap:
         return None
-    order_weight = (decision.notional_usd or 0.0) / post_review.net_liquidation
+    row = next((sl for sl in post_review.symbol_layers
+                if sl.symbol == decision.symbol and sl.sec_type != "OPT"), None)
+    fraction = (row.split.get(layer_key, 0.0) if row and row.split else 1.0) or 1.0
+    order_weight = (decision.notional_usd or 0.0) / post_review.net_liquidation * fraction
     pre_weight = layer.weight - order_weight
-    return max((layer.cap - pre_weight) * post_review.net_liquidation, 0.0)
+    return max((layer.cap - pre_weight) / fraction * post_review.net_liquidation, 0.0)
 
 
 def _cluster_increment_boundary(post_review: RiskReview, decision: TradeDecision,

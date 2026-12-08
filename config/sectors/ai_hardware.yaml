@@ -750,6 +750,8 @@ layers:
                             但它对外只给合并的「AI 收入」口径，判读时要注意这个口径差}
       - {symbol: MRVL, note: 定制 XPU。**光 DSP 与互联收入不在本层命题内**——那部分由 L3 的
                             interconnect_moat_distribution 负责，它已在那条的 cohort 里}
+      - {symbol: GOOG, note: 自研 TPU；仅 TPU 部分属于本层（风控按 20% 归层，见 risk.yaml instruments.GOOG），
+                            截面财务指标含集团其他业务，解读时需降权}
     structure_notes:
       芯片设计: config/knowledge/芯片设计.md
       资本开支链: config/knowledge/资本开支链.md   # 跨层共同因子（见 docs/archive/KNOWLEDGE.md）

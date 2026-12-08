@@ -200,6 +200,17 @@ class UtilizationAdvice(_Item):
     rationale: str = ""
 
 
+class LayerNameCallItem(_Item):
+    """The layer analyst's call on one member (l1-model-layer-coverage D5): carried so the sector step can size a
+    member that has no financial cross-section."""
+
+    symbol: str = Field(min_length=1)
+    subgroup: str = ""
+    stance: Literal["增持", "持有", "减持"] = "持有"
+    rationale: str = ""
+    self_reported_only: bool = False
+
+
 class LayerAnalysisPayload(_Payload):
     """One industry layer read end to end."""
 
@@ -225,11 +236,13 @@ class LayerAnalysisPayload(_Payload):
     off_thesis_shocks: list[OffThesisShock] = Field(default_factory=list)
     cross_scope_claims: list[CrossScopeClaim] = Field(default_factory=list)
     utilization_advice: UtilizationAdvice | None = None
+    # --- l1-model-layer-coverage D5 (2026-12-08), additive ---
+    name_calls: list[LayerNameCallItem] = Field(default_factory=list)
 
     _OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = (
         "cycle_position", "has_claims", "reversal_triggers", "entities", "cross_section",
         "cross_section_basis", "cross_section_coverage", "common_evidence", "divergent_evidence", "gaps",
-        "risk_claims", "off_thesis_shocks", "cross_scope_claims", "utilization_advice")
+        "risk_claims", "off_thesis_shocks", "cross_scope_claims", "utilization_advice", "name_calls")
 
     @field_validator("findings", mode="before")
     @classmethod
@@ -350,6 +363,20 @@ class NameAllocation(_Item):
     weight: float | None = Field(default=None, ge=0.0, le=1.0)
     rationale: str = ""
     self_reported_only: bool | None = None
+    # l1-model-layer-coverage D4/D5: where the weight comes from ("quant" = financial cross-section, "非量化" = the
+    # layer analyst's call mapped to a share of the budget, "无判断" = neither, weight empty) and, for a name split
+    # across layers, the fraction of it attributed to this layer. Empty values are dropped from the dump.
+    basis: str = ""
+    layer_fraction: float | None = Field(default=None, gt=0.0, le=1.0)
+
+
+class PositionCap(_Item):
+    """The holding a multi-layer name may carry while every layer stays within its name weight (D4)."""
+
+    symbol: str = Field(min_length=1)
+    cap: float = Field(ge=0.0)
+    binding_layer: str = ""
+    by_layer: dict[str, float] = Field(default_factory=dict)    # layer -> name weight ÷ fraction
 
 
 class CrossSectionDivergence(_Item):
@@ -381,10 +408,11 @@ class SectorAllocationPayload(_Payload):
     missing_layers: list[str] = Field(default_factory=list)
     # 2026-10-28: composite-vs-quant rank divergences, so the Chief keeps seeing where structure moved a name.
     cross_section_divergence: list[CrossSectionDivergence] = Field(default_factory=list)
+    position_caps: list[PositionCap] = Field(default_factory=list)
 
     _OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = (
         "layers", "names", "fact_refs", "rotation_available", "rotation_advice", "missing_layers",
-        "cross_section_divergence")
+        "cross_section_divergence", "position_caps")
 
     def payload_json(self) -> str:
         # `LayerAllocation.downgrade_reasons` is nested, so the class-level omission cannot reach it: an empty list
@@ -393,6 +421,10 @@ class SectorAllocationPayload(_Payload):
         for layer in body.get("layers") or []:
             if not layer.get("downgrade_reasons"):
                 layer.pop("downgrade_reasons", None)
+        for name in body.get("names") or []:
+            for key in ("basis", "layer_fraction"):
+                if name.get(key) in ("", None):
+                    name.pop(key, None)
         return json.dumps(body, ensure_ascii=False, sort_keys=True)
 
     @field_validator("drivers", mode="before")

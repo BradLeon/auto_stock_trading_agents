@@ -135,7 +135,7 @@ def test_sector_extras_carry_layers_names_and_references():
     assert (l7["layer"], l7["allocation"], l7["budget"], l7["projection_ref"]) == ("L7", "超配", 0.12, "p7")
     assert "本层无命题" in l3["gaps"] and any("缺失" in g for g in l3["gaps"])
     assert out["names"] == [{"symbol": "TSM", "layer": "L7", "subgroup": "", "view": "增持", "weight": 0.1,
-                             "rationale": "CoWoS", "self_reported_only": False}]
+                             "rationale": "CoWoS", "self_reported_only": False, "basis": "quant"}]
     assert out["fact_refs"] == ["p3", "p7"] and out["rotation_available"] is False
     tp.SectorAllocationPayload(sector="x", stance="overweight", target_weight=0.17, rationale="r", **out)
 

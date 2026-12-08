@@ -296,6 +296,12 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
               "reversal_triggers": list(verdict.reversal_triggers)[:6], "entities": entities,
               "cross_section": cross, "common_evidence": common[:8], "divergent_evidence": divergent[:8],
               "gaps": gaps, **event_fields}
+    calls = list(getattr(verdict, "name_calls", None) or [])
+    if calls:
+        # D5: the sector step sizes a member without a financial cross-section from this call.
+        extras["name_calls"] = [{"symbol": c.symbol, "subgroup": c.subgroup, "stance": c.stance,
+                                 "rationale": (c.rationale or "")[:300],
+                                 "self_reported_only": bool(c.self_reported_only)} for c in calls]
     if readings:
         extras["cross_section_basis"] = "evidence_readings"
         extras["cross_section_coverage"] = f"{len(readings)}/{len(members)} members read" if members else ""

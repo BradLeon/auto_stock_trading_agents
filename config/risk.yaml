@@ -121,12 +121,30 @@ directive:
 # layer_key：风险归层的显式覆盖（优先于 layer_symbol 在层名册里的查找）。
 # layer_split：按业务比例归入多层，与 layer_key 互斥、比例合计为 1。只拆层暴露与订单的层增量；
 #   单票上限、beta、相关簇、压力情景仍按整只标的计算（l1-model-layer-coverage D3）。
+# 解禁窗口（ant-decision-integration D4）：审查日（纽约日期）落在窗口内时，任何让该标的净经济敞口增加的订单
+# （直接买入、映射到它的包装产品等）判为硬违规；持有与减仓不受影响。日期以 424B4 为准（招股书日期 2026-11-18，
+# 第 27/48/62/76 天，见 openspec/changes/ant-data-onboarding/verification.md「16.3 解禁日」）。
+# 窗口宽度由用户 2026-12-08 定为前 3 天、后 2 天（规格原值前后各 7 天会把 12-08 至 02-09 几乎全部封住）。
+# 按财报发布日相对计算的批次（FY26、Q1、Q2）待财报日公布后再登记。
+event_windows:
+  ANT:
+    lockups:
+      - {date: 2026-12-15, days_before: 3, days_after: 2, note: 招股书日期后第 27 天，6.0% 批次}
+      - {date: 2027-01-05, days_before: 3, days_after: 2, note: 招股书日期后第 48 天，6.0% 批次}
+      - {date: 2027-01-19, days_before: 3, days_after: 2, note: 招股书日期后第 62 天，7.0% 批次}
+      - {date: 2027-02-02, days_before: 3, days_after: 2, note: 招股书日期后第 76 天，7.0% 批次}
+
 instruments:
   # 2026-12-07 用户决定按业务拆层（此前 11-06 起整只记入 L2）：Gemini 30%、GCP 50%、TPU 20%。
   GOOG:
     layer_split: {L1_app: 0.3, L2_cloud: 0.5, L5_chip_design: 0.2}
   ANT:
     layer_key: L1_app                 # 2026-11-26 登记（Anthropic，11-19 上市）
+    # 价格历史不足时的代理值（ant-decision-integration D5，用户 2026-12-08 确认）：没有 beta 读数且日线
+    # 少于 60 根时按 beta 2.0 计；相关性算不出来时并入 NVDA 所在的相关簇（NVDA 不在持仓则 SNDK）。
+    # 依据：上市后 11 个交易日实测 beta 对 SPY 1.37、对 QQQ 1.05（样本太短不稳定）；持仓 AI 标的 beta
+    # 中位数 2.16（NVDA 2.32、SNDK 3.40、COHR 2.16、TSM 1.24、GOOG 1.20）。历史够了自动改用实测。
+    proxy: {beta: 2.0, cluster_with: [NVDA, SNDK], until_bars: 60}
   DRAM:
     economic_entity: DRAM_ETF         # Roundhill 存储主题 ETF（一篮子），不并入 SK_HYNIX
     label: Roundhill Memory ETF

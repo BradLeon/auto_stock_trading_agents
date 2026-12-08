@@ -11,6 +11,20 @@ def normalize_symbol(symbol: str) -> str:
     return symbol.upper().replace(" ", "-").replace(".", "-")
 
 
+class InstrumentProxy(BaseModel):
+    """Stand-in risk readings for a name whose price history is too short (ant-decision-integration D5).
+
+    `beta` is used while no beta is available and the name has fewer than `until_bars` daily closes;
+    the name joins the correlation cluster of the first held `cluster_with` symbol while its own
+    correlations cannot be computed. Both switch off by themselves once the history is there.
+    """
+
+    beta: float = Field(gt=0)
+    cluster_with: list[str] = Field(min_length=1)
+    until_bars: int = Field(60, ge=21)
+    note: str = ""
+
+
 class InstrumentRiskMeta(BaseModel):
     economic_entity: str = ""
     label: str = ""
@@ -27,6 +41,7 @@ class InstrumentRiskMeta(BaseModel):
     layer_split: dict[str, float] = Field(default_factory=dict)
     exposure_multiplier: float = Field(1.0, gt=0)
     product_type: str = "stock"
+    proxy: InstrumentProxy | None = None
 
     @model_validator(mode="after")
     def _split_is_a_partition(self):
@@ -51,6 +66,7 @@ class ResolvedInstrumentRisk(BaseModel):
     layer_split: dict[str, float] = Field(default_factory=dict)
     exposure_multiplier: float = 1.0
     product_type: str = "stock"
+    proxy: InstrumentProxy | None = None
 
     def layers(self, layer_of) -> list[tuple[str, float]]:
         """(layer key, fraction) pairs this instrument's exposure is attributed to; `layer_of` maps a roster
@@ -86,4 +102,5 @@ class InstrumentRiskRegistry(BaseModel):
             layer_split=dict(meta.layer_split),
             exposure_multiplier=meta.exposure_multiplier,
             product_type=meta.product_type,
+            proxy=meta.proxy,
         )

@@ -216,6 +216,8 @@ def render(d: dict) -> str:
     if notes:
         lines += [f"- 注意：{n.strip()}" for n in notes]
     lines += [f"- 日历事件：{n}" for n in d.get("calendar") or []]
+    lines += [f"- {w.line()}" for w in review.event_windows]
+    lines += [f"- 代理值：{p.line()}" for p in review.proxies]
     lines += ["", "## 二、各项限额用了多少", "", "| 项目 | 现状 | 限额 | 用掉 | 状态 | 备注 |", "|---|---|---|---|---|---|"]
     lines += [f"| {r['name']} | {r['actual']} | {r['limit']} | {_pct(r['used'], 0)} | {_status(r['used'])} | {r['note']} |"
               for r in d["rows"]]
@@ -264,7 +266,7 @@ def render(d: dict) -> str:
     todo = attention(d)
     lines += ["## 五、需要你做的事", ""] + ([f"{i}. {t}" for i, t in enumerate(todo, 1)] if todo else ["无。"])
     lines += ["", "> 规则全文：`config/risk.yaml`；订单逐笔审查在 `src/ats/risk/checks.py`（单笔上限、事件损失预算、"
-              "合并后果不得新破限、增仓要有新近基本面研究）。",
+              "合并后果不得新破限、增仓要有新近基本面研究、解禁窗口内不得增加该标的敞口）。",
               f"> 生成于 {now.astimezone(TAIPEI):%Y-%m-%d %H:%M}（台北）"]
     return "\n".join(lines) + "\n"
 

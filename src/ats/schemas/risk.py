@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -239,9 +239,70 @@ class DirectivePolicy(BaseModel):
     limited_headroom_pct: float = Field(0.10, ge=0, lt=1)
 
 
+class LockupWindow(BaseModel):
+    """One lock-up release date and the calendar days around it in which new exposure is refused
+    (ant-decision-integration D4). Dates come from the prospectus as checked, never from a model."""
+
+    date: date
+    days_before: int = Field(7, ge=0)
+    days_after: int = Field(7, ge=0)
+    note: str = ""
+
+    @property
+    def start(self) -> date:
+        return self.date - timedelta(days=self.days_before)
+
+    @property
+    def end(self) -> date:
+        return self.date + timedelta(days=self.days_after)
+
+    def covers(self, day: date) -> bool:
+        return self.start <= day <= self.end
+
+
+class EventWindows(BaseModel):
+    lockups: list[LockupWindow] = Field(default_factory=list)
+
+
 class RiskPolicy(BaseModel):
     option_survival: OptionSurvivalPolicy = Field(default_factory=OptionSurvivalPolicy)
     directive: DirectivePolicy = Field(default_factory=DirectivePolicy)
+    # symbol -> windows in which an order adding to that economic entity is a hard violation
+    event_windows: dict[str, EventWindows] = Field(default_factory=dict)
+
+
+class EventWindowStatus(BaseModel):
+    """A registered window as the review saw it: active today, or the next one ahead."""
+
+    entity: str
+    kind: str = "lockup"
+    date: date
+    start: date
+    end: date
+    active: bool = False
+    note: str = ""
+
+    def line(self) -> str:
+        head = "进行中" if self.active else "下一个"
+        return (f"解禁窗口（{head}）：{self.entity} {self.start} 至 {self.end}（解禁日 {self.date}），"
+                f"窗口内不得增加 {self.entity} 敞口" + (f"；{self.note}" if self.note else ""))
+
+
+class ProxyUse(BaseModel):
+    """A declared proxy the review applied (or stopped applying) for a short-history name."""
+
+    entity: str
+    kind: Literal["beta", "cluster"]
+    applied: bool                 # False = history is now long enough; the computed value is used
+    value: str = ""               # the proxy beta, or the cluster joined
+    detail: str = ""
+
+    def line(self) -> str:
+        what = "beta" if self.kind == "beta" else "相关簇"
+        if self.applied:
+            shown = f"代理 beta {self.value}" if self.kind == "beta" else f"并入 {self.value} 所在簇"
+            return f"{self.entity} {what}用代理值（{shown}）：{self.detail}"
+        return f"{self.entity} {what}未用代理值：{self.detail}"
 
 
 class RiskMetricDelta(BaseModel):
@@ -294,6 +355,8 @@ class RiskReview(BaseModel):
     risk_state: str = "normal"        # normal | caution | derisk
     directive: RiskDirective | None = None
     notes: str = ""
+    event_windows: list[EventWindowStatus] = Field(default_factory=list)
+    proxies: list[ProxyUse] = Field(default_factory=list)
 
     def as_memo_context(self, max_chars: int = 4000) -> str:
         """Full deterministic picture fed to the risk-officer LLM. Numbers come from
@@ -307,6 +370,8 @@ class RiskReview(BaseModel):
         ]
         if self.directive:
             parts.append(self.directive.as_chief_instruction())
+        parts += [w.line() for w in self.event_windows]
+        parts += [f"代理值: {p.line()}" for p in self.proxies]
         if self.margin:
             m = self.margin
             src = (

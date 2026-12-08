@@ -664,6 +664,7 @@ def load_risk_policy():
     return RiskPolicy.model_validate({
         "option_survival": raw.get("option_survival", {}),
         "directive": raw.get("directive", {}),
+        "event_windows": raw.get("event_windows", {}),
     })
 
 

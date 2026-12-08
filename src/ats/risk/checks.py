@@ -52,6 +52,11 @@ def ruleset_version() -> str:
 
     ruleset = inputs.rules()
     body = ruleset.limits.model_dump_json() + "\n" + ruleset.policy.model_dump_json()
+    # The instrument registry is part of what a verdict depends on (layer attribution, proxy beta and
+    # cluster: ant-decision-integration D5), so a change to it is a new ruleset. Hashed only when it
+    # declares something: an empty registry keeps the digest every earlier review recorded.
+    if ruleset.instruments.instruments:
+        body += "\n" + ruleset.instruments.model_dump_json()
     return "risk-" + hashlib.sha1(body.encode()).hexdigest()[:12]
 
 
@@ -153,6 +158,23 @@ def _event_notional_boundary(decision: TradeDecision, portfolio: PortfolioSnapsh
 
 
 # --------------------------------------------------------------------------- #
+# Event windows (ant-decision-integration D4)
+# --------------------------------------------------------------------------- #
+def active_lockups(policy, registry, day) -> dict[str, list]:
+    """{economic entity: [lock-up windows covering `day`]} from the ruleset."""
+    out: dict[str, list] = {}
+    for symbol, windows in (policy.event_windows or {}).items():
+        hits = [w for w in windows.lockups if w.covers(day)]
+        if hits:
+            out.setdefault(registry.resolve(symbol).economic_entity, []).extend(hits)
+    return out
+
+
+def _entity_weight(review: RiskReview, entity: str) -> float:
+    return next((e.net_delta_weight for e in review.economic_exposures if e.economic_entity == entity), 0.0)
+
+
+# --------------------------------------------------------------------------- #
 # The read-only revision review (§5.2/§5.3, design D6/D7/D15)
 # --------------------------------------------------------------------------- #
 def review_revision(
@@ -218,6 +240,7 @@ def review_revision(
 
     before_metrics = _metrics(working_review)
     quote_stamps = []
+    lockups = active_lockups(policy, ruleset.instruments, risk_assess.review_day())
 
     for decision in orders:
         sym = decision.symbol
@@ -268,6 +291,20 @@ def review_revision(
                 rule_id="fundamental_uncovered", entity=sym, severity="hard",
                 detail="本轮该标的没有新近基本面研究，只允许持有或减仓，不得新开或加仓"))
             _reject(sym, action, ["fundamental_uncovered: 无新近基本面研究，只允许持有或减仓"])
+            continue
+
+        # A buy of the locked name itself is refused here, before any cap: a cap boundary would only invite a
+        # smaller buy the window refuses anyway. Indirect additions (options, wrappers) are caught on the
+        # merged consequence below.
+        direct = lockups.get(ruleset.instruments.resolve(sym).economic_entity)
+        if direct and is_increasing_action(decision.action):
+            entity = ruleset.instruments.resolve(sym).economic_entity
+            for w in direct:
+                violations.append(RiskViolation(
+                    rule_id="lockup_window", entity=entity, severity="hard",
+                    detail=f"{entity} 解禁窗口 {w.start} 至 {w.end}（解禁日 {w.date}）：窗口内不得增加该标的敞口"))
+            _reject(sym, action, [f"lockup_window: {entity} 解禁窗口 {w.start} 至 {w.end}，不得增加敞口"
+                                  for w in direct])
             continue
 
         # Cap boundaries: report, never rewrite. The binding rule is whichever
@@ -331,6 +368,19 @@ def review_revision(
         risk_assess.enrich_options(post_pf)
         post_review = risk_assess.assess(
             post_pf, sector=sector, event_data=event_data)
+        # A lock-up window refuses any order that leaves the entity's NET economic exposure higher than
+        # before: shares, calls, sold puts and leveraged wrappers mapped to it alike. Reducing is untouched.
+        locked = [(entity, w) for entity, windows in lockups.items() for w in windows
+                  if _entity_weight(post_review, entity) > _entity_weight(working_review, entity) + 1e-9]
+        if locked:
+            for entity, w in locked:
+                violations.append(RiskViolation(
+                    rule_id="lockup_window", entity=entity, severity="hard",
+                    actual=f"{_entity_weight(working_review, entity):.2%}→{_entity_weight(post_review, entity):.2%}",
+                    detail=f"{entity} 解禁窗口 {w.start} 至 {w.end}（解禁日 {w.date}）：窗口内不得增加该标的敞口"))
+            _reject(sym, action, [f"lockup_window: {e} 解禁窗口 {w.start} 至 {w.end}，不得增加敞口"
+                                  for e, w in locked])
+            continue
         verdict = marginal.compare(sym, working_review, post_review, rc, policy)
         if not verdict.allowed:
             violation_count_before = len(violations)

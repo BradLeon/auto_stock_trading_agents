@@ -21,13 +21,13 @@
 
 ## 4. 解禁窗口规则
 
-- [ ] 4.1 `risk.yaml` 新增 `event_windows`，`review_revision` 加入 `lockup_window` 规则（D4，规格 `risk/deterministic-review`）。验证：测试覆盖"窗口内买单被驳回""窗口内卖单不受影响""通过期权增加敞口也被驳回"。
-- [ ] 4.2 写入用 424B4 核对过的 ANT 解禁日期与窗口。验证：规则集版本变化；风险日报显示下一个窗口。
+- [x] 4.1 `risk.yaml` 新增 `event_windows`，`review_revision` 加入 `lockup_window` 规则（D4，规格 `risk/deterministic-review`）。验证：测试覆盖"窗口内买单被驳回""窗口内卖单不受影响""通过期权增加敞口也被驳回"。
+- [x] 4.2 写入用 424B4 核对过的 ANT 解禁日期与窗口。验证：规则集版本变化；风险日报显示下一个窗口。
 
 ## 5. 代理 beta 与代理簇
 
-- [ ] 5.1 `risk/inputs.beta` 与 `risk/correlation` 支持 `instruments.<SYM>.proxy`，并在历史足够后自动切换（D5，规格 `agent/risk-officer-inputs`）。验证：测试覆盖"历史不足用代理并标注""达到长度后切换""未声明代理保持现有处理"。
-- [ ] 5.2 给出代理值的建议与依据，由用户确认后写入。验证：风险日报中 ANT 归入 AI 簇并标注代理值；结果写入 `verification.md`。
+- [x] 5.1 `risk/inputs.beta` 与 `risk/correlation` 支持 `instruments.<SYM>.proxy`，并在历史足够后自动切换（D5，规格 `agent/risk-officer-inputs`）。验证：测试覆盖"历史不足用代理并标注""达到长度后切换""未声明代理保持现有处理"。
+- [x] 5.2 给出代理值的建议与依据，由用户确认后写入。验证：风险日报中 ANT 归入 AI 簇并标注代理值；结果写入 `verification.md`。
 
 ## 6. 交易日志
 

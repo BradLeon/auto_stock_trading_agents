@@ -71,3 +71,14 @@ def test_the_fy_titled_share_chart_on_the_quarter_page_takes_the_quarter():
     # without the page heading naming the quarter it stays unresolved
     kept = _inherit_guidance_page_period([count, share], {22: 'EARNINGS INSIGHT Guidance ...'})
     assert kept[1].status == 'pending_review'
+
+
+def test_reporting_coverage_takes_the_scorecard_quarter_not_the_growth_quarter():
+    # 2026-12-04: the scorecard still covers Q3 while growth has moved on to Q4.
+    title = ("EARNINGS INSIGHT FactSet December 4, 2026 Key Metrics Earnings Scorecard: For Q3 2026 (with 99% of "
+             "S&P 500 companies reporting actual results), 85% of S&P 500 companies have reported a positive EPS "
+             "surprise. Earnings Growth: For Q4 2026, the estimated earnings growth rate is 8.1%.")
+    contents = "Table of Contents Earnings & Revenue Scorecard Earnings Growth Forward Estimates & Valuation"
+    run = extract_index_text_semantic(_doc(title, contents), document_id="d", version_id="d@1", known_at=KNOWN)
+    coverage = [(c.period.value, c.value) for c in run.candidates if c.metric_id == "earnings.reporting.coverage"]
+    assert coverage == [("2026Q3", pytest.approx(0.99))]

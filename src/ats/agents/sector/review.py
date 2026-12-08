@@ -451,55 +451,52 @@ def _cross_section_divergence(review) -> list[dict]:
 # D5 (l1-model-layer-coverage): a member without a financial cross-section shows the layer analyst's call but is
 # NOT sized. Sizing it from `stance × layer budget` (12-08 morning) squeezed the ranked names in layers with several
 # such members (L2 MSFT 15.7% -> 7.2%); the user withdrew it the same day: a cross-section ranks relative strength,
-# it does not size every member. Layer-level output is to become caps + rebalancing advice (D5 to be redesigned).
+# it does not size every member. Names now rank only; the Chief context turns ranks + the live book into
+# rebalancing hints (D7, `agents/chief/rebalance.py`).
 NON_QUANT = "非量化"
 NO_CALL = "无判断"
 
 
 def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tuple[list[dict], list[str]]:
-    """Names of one layer: cross-section weights as before, plus members without a row (D5, unsized).
+    """Names of one layer, ranked by relative strength and NOT sized (D5 revised 12-08).
 
-    A member with no usable row but with an analyst call appears as 非量化 with the call and no weight; a member
-    with neither appears as 无判断 with no weight and a gap line.
+    Cross-section names (data_ok rows) are ranked 1..n by the basket's composite rank, with their quant rank; a
+    member without a row appears as 非量化 with the analyst's call, or as 无判断 with a gap line. No name carries a
+    weight: how much to hold is the Chief's call inside the layer cap and the risk rules. `budget` is unused and
+    kept for the call signature.
     """
     calls = {c.symbol: c for c in v.name_calls}
     picked, gaps = [], []
 
-    def entry(sym, *, view="", weight=None, rationale="", subgroup="", self_reported_only=None, basis="", rank):
-        return {"symbol": sym, "layer": v.layer_key, "subgroup": subgroup, "view": view, "weight": weight,
+    def entry(sym, *, view="", rationale="", subgroup="", self_reported_only=None, basis="", rank=None,
+              ranked=None, quant_rank=None):
+        return {"symbol": sym, "layer": v.layer_key, "subgroup": subgroup, "view": view, "weight": None,
                 "rationale": rationale[:200], "self_reported_only": self_reported_only, "basis": basis,
-                "_rank": rank}
+                "rank": rank, "ranked": ranked, "quant_rank": quant_rank}
 
-    for sym, row in rows.items():
-        if not row.data_ok:
-            continue
-        c = calls.get(sym)
-        picked.append(entry(sym, view=c.stance if c else "", weight=max(0.0, min(1.0, float(row.weight))),
-                            rationale=(c.rationale if c else row.rationale) or "",
+    quant = sorted((r for r in rows.values() if r.data_ok), key=lambda r: (r.rank or 10**6, r.symbol))
+    for i, row in enumerate(quant, start=1):
+        c = calls.get(row.symbol)
+        picked.append(entry(row.symbol, view=c.stance if c else "", rationale=(c.rationale if c else row.rationale) or "",
                             subgroup=(c.subgroup if c and c.subgroup else row.subgroup),
                             self_reported_only=c.self_reported_only if c else None, basis="quant",
-                            rank=row.rank))
+                            rank=i, ranked=len(quant), quant_rank=row.quant_rank or None))
     for sym in [*members, *[c for c in calls if c not in members]]:
         if any(n["symbol"] == sym for n in picked):
             continue
-        c, row = calls.get(sym), rows.get(sym)
-        if c is not None and sym in members:
+        c = calls.get(sym)
+        if c is not None:
+            # A member without a row shows the analyst's call; a call on a name outside the roster (a cohort peer
+            # ranked in its own layer) is shown without a basis.
             picked.append(entry(sym, view=c.stance, rationale=c.rationale or "", subgroup=c.subgroup,
-                                self_reported_only=c.self_reported_only, basis=NON_QUANT, rank=10**5))
-        elif c is not None:
-            # A call on a name outside the roster (a cohort peer sized in its own layer): shown, never sized here.
-            picked.append(entry(sym, view=c.stance, rationale=c.rationale or "", subgroup=c.subgroup,
-                                self_reported_only=c.self_reported_only, rank=row.rank if row else 10**6))
+                                self_reported_only=c.self_reported_only, basis=NON_QUANT if sym in members else ""))
         else:
-            picked.append(entry(sym, basis=NO_CALL, rank=10**7))
-            gaps.append(f"{sym} 没有财务截面，层分析师也没有给出判断，名称权重空缺")
-    picked.sort(key=lambda n: n["_rank"])
-    # Ranked names are capped at five per layer (prompt readability); members without a row always show.
-    capped = [n for n in picked if n["basis"] in ("quant", "")]
-    shown = capped[:5] + [n for n in picked if n["basis"] in (NON_QUANT, NO_CALL)]
-    for n in shown:
-        n.pop("_rank")
-    return shown, gaps
+            picked.append(entry(sym, basis=NO_CALL))
+            gaps.append(f"{sym} 没有财务截面，层分析师也没有给出判断，层内无排名")
+    # Every ranked name and roster member shows (the hints need the full ranking); calls on names outside the
+    # roster are context only and capped at five per layer for prompt readability.
+    outside = [n for n in picked if n["basis"] == ""]
+    return [n for n in picked if n["basis"] != ""] + outside[:5], gaps
 
 
 def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), rotation_available=None,

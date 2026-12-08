@@ -134,13 +134,14 @@ def test_sector_extras_carry_layers_names_and_references():
     l7, l3 = out["layers"]
     assert (l7["layer"], l7["allocation"], l7["budget"], l7["projection_ref"]) == ("L7", "超配", 0.12, "p7")
     assert "本层无命题" in l3["gaps"] and any("缺失" in g for g in l3["gaps"])
-    assert out["names"] == [{"symbol": "TSM", "layer": "L7", "subgroup": "", "view": "增持", "weight": 0.1,
-                             "rationale": "CoWoS", "self_reported_only": False, "basis": "quant"}]
+    assert out["names"] == [{"symbol": "TSM", "layer": "L7", "subgroup": "", "view": "增持", "weight": None,
+                             "rationale": "CoWoS", "self_reported_only": False, "basis": "quant",
+                             "rank": 1, "ranked": 1, "quant_rank": None}]
     assert out["fact_refs"] == ["p3", "p7"] and out["rotation_available"] is False
     tp.SectorAllocationPayload(sector="x", stance="overweight", target_weight=0.17, rationale="r", **out)
 
 
-def test_sector_names_are_capped_per_layer():
+def test_calls_on_names_outside_the_roster_are_capped_per_layer():
     from ats.agents.sector.review import allocation_extras
 
     calls = [LayerNameCall(symbol=f"S{i}") for i in range(9)]

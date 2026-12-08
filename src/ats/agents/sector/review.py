@@ -173,6 +173,7 @@ def _run_layered(name: str, cfg, store, *, use_llm: bool, live_data: bool,
                 reversal_triggers=list(payload.get("reversal_triggers", [])),
                 rationale=payload["summary"], has_claims=bool(layer.claims),
                 name_calls=[LayerNameCall(**c) for c in payload.get("name_calls") or []],
+                evidence_ranking=list(payload.get("cross_section") or []),
                 cross_section_applicable=bool(basket is not None
                                                and basket.cross_section_applicable))
             ok = True
@@ -180,6 +181,12 @@ def _run_layered(name: str, cfg, store, *, use_llm: bool, live_data: bool,
             verdict, ok = layer_review.run(cfg, layer, basket=basket, prior=prior_v,
                                            use_llm=use_llm, assessments=assessments,
                                            store=store)
+            if verdict is not None and layer.name_ranking == "evidence_readings":
+                try:
+                    verdict.evidence_ranking = list(
+                        layer_review.projection_extras(layer, verdict, assessments).get("cross_section") or [])
+                except Exception as exc:  # noqa: BLE001 - names fall back to the analyst's calls
+                    log.warning("evidence ranking unavailable for %s: %s", layer.key, exc)
         if not ok:
             failed.append(layer.key)
         else:
@@ -455,9 +462,32 @@ def _cross_section_divergence(review) -> list[dict]:
 # rebalancing hints (D7, `agents/chief/rebalance.py`).
 NON_QUANT = "非量化"
 NO_CALL = "无判断"
+EVIDENCE = "证据读数"
+_STANDING_ORDER = {"strong": 3, "neutral": 2, "weak": 1}
+_STANDING_CN = {"strong": "强", "neutral": "中性", "weak": "弱"}
 
 
-def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tuple[list[dict], list[str]]:
+def _evidence_ranked(v, members: list[str]) -> tuple[list[dict], list[str]]:
+    """Members ranked by the layer's cross-section claim readings (strong > neutral > weak; equal standing shares a
+    rank).  Only roster members are ranked -- they are the names a position can be taken in; a cohort peer that
+    cannot be held (OpenAI) is quoted beside each name as the comparison, not given a rank."""
+    rows = [r for r in v.evidence_ranking if r.get("standing") in _STANDING_ORDER]
+    peers = [r for r in rows if str(r.get("symbol") or "").upper() not in members]
+    mine = sorted((r for r in rows if str(r.get("symbol") or "").upper() in members),
+                  key=lambda r: -_STANDING_ORDER[r["standing"]])
+    context = "；".join(f"对照 {r['symbol']} {_STANDING_CN[r['standing']]}（{r.get('basis') or '—'}）"
+                       for r in peers)
+    out = []
+    for r in mine:
+        rank = 1 + sum(1 for other in mine if _STANDING_ORDER[other["standing"]] > _STANDING_ORDER[r["standing"]])
+        reason = f"截面读数 {_STANDING_CN[r['standing']]}（{r.get('basis') or '—'}）：{r.get('reason') or ''}"
+        out.append({"symbol": str(r["symbol"]).upper(), "rank": rank, "ranked": len(mine),
+                    "rationale": reason + (f"；{context}" if context else "")})
+    return out, [str(r["symbol"]).upper() for r in mine]
+
+
+def _layer_names(v, rows: dict, budget: float | None, members: list[str], ranking: str = "financial"
+                 ) -> tuple[list[dict], list[str]]:
     """Names of one layer, ranked by relative strength and NOT sized (D5 revised 12-08).
 
     Cross-section names (data_ok rows) are ranked 1..n by the basket's composite rank, with their quant rank; a
@@ -474,6 +504,19 @@ def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tup
                 "rationale": rationale[:200], "self_reported_only": self_reported_only, "basis": basis,
                 "rank": rank, "ranked": ranked, "quant_rank": quant_rank}
 
+    if ranking == "evidence_readings":
+        # L1 (12-08): members are ranked by the cross-section claim readings, not by financials.
+        ranked, _ = _evidence_ranked(v, members)
+        for item in ranked:
+            c = calls.get(item["symbol"])
+            picked.append(entry(item["symbol"], view=c.stance if c else "", rationale=item["rationale"],
+                                subgroup=c.subgroup if c else "", basis=EVIDENCE,
+                                self_reported_only=c.self_reported_only if c else None,
+                                rank=item["rank"], ranked=item["ranked"]))
+        for sym in members:
+            if not any(n["symbol"] == sym for n in picked):
+                gaps.append(f"{sym} 本期在层截面命题上没有可用读数，层内无排名")
+        rows = {}
     quant = sorted((r for r in rows.values() if r.data_ok), key=lambda r: (r.rank or 10**6, r.symbol))
     for i, row in enumerate(quant, start=1):
         c = calls.get(row.symbol)
@@ -492,7 +535,8 @@ def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tup
                                 self_reported_only=c.self_reported_only, basis=NON_QUANT if sym in members else ""))
         else:
             picked.append(entry(sym, basis=NO_CALL))
-            gaps.append(f"{sym} 没有财务截面，层分析师也没有给出判断，层内无排名")
+            if ranking != "evidence_readings":
+                gaps.append(f"{sym} 没有财务截面，层分析师也没有给出判断，层内无排名")
     # Every ranked name and roster member shows (the hints need the full ranking); calls on names outside the
     # roster are context only and capped at five per layer for prompt readability.
     outside = [n for n in picked if n["basis"] == ""]
@@ -500,7 +544,7 @@ def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tup
 
 
 def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), rotation_available=None,
-                      allocations=None, downgrades=None, members=None, splits=None) -> dict:
+                      allocations=None, downgrades=None, members=None, splits=None, rankings=None) -> dict:
     """ARCHITECTURE §7.3: the three-level allocation (sector -> layer -> name) with its fact references.
 
     Everything here already exists in the review (layer verdicts, per-layer budgets, baskets, name calls);
@@ -526,7 +570,8 @@ def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), ro
         budget = (None if budgets.get(v.layer_key) is None
                   else max(0.0, min(1.0, float(budgets[v.layer_key]))))
         rows = {r.symbol: r for r in (baskets[v.layer_key].rows if v.layer_key in baskets else [])}
-        picked, name_gaps = _layer_names(v, rows, budget, list((members or {}).get(v.layer_key) or []))
+        picked, name_gaps = _layer_names(v, rows, budget, list((members or {}).get(v.layer_key) or []),
+                                         (rankings or {}).get(v.layer_key, "financial"))
         for n in picked:
             fraction = splits.get(n["symbol"], {}).get(v.layer_key)
             if fraction is not None:
@@ -563,8 +608,9 @@ def _publish_allocation_projection(store, name, review, budgets, projection_refs
     """把本轮配置结论发布为 `sector_allocation` 投影（3.7）。Best-effort。"""
     from ...agent.task_projection import ProjectionScope, build_envelope
 
-    members, splits = {}, {}
+    members, splits, rankings = {}, {}, {}
     if cfg is not None:
+        rankings = {ly.key: ly.name_ranking for ly in cfg.layers}
         try:
             members, splits = _layer_members_and_splits(cfg)
         except Exception as exc:  # noqa: BLE001 - names without D4/D5 extras beat no allocation at all
@@ -589,7 +635,7 @@ def _publish_allocation_projection(store, name, review, budgets, projection_refs
                      **allocation_extras(review, budgets, projection_refs, missing_layers=missing_layers,
                                          rotation_available=rotation_available,
                                          allocations=allocations, downgrades=downgrades,
-                                         members=members, splits=splits)},
+                                         members=members, splits=splits, rankings=rankings)},
             scope=ProjectionScope(kind="sector", id=name),
             as_of=review.as_of.isoformat(timespec="seconds"),
             input_refs=sorted(projection_refs.values()))

@@ -19,13 +19,20 @@ claim judgement cache are keyed on: with the id in it, unchanged data looked new
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Callable
 
 from ...schemas.chain import SeriesPoint
 
+log = logging.getLogger(__name__)
+
 PRODUCTION = "ai_core_production_workflow_penetration"
 COMMERCIALIZATION = "ai_frontier_labs_commercialization"
 RAW_CAPABILITY = "ai_frontier_raw_capability"
+# 2026-12-08: L1 claims ④ (three-lab cross-section) and ⑤ (unit economics) have no packet-producing observer; their
+# readings come straight from data products through `l1_lab_readings` (same rules: no history, no reading).
+LAB_COMPETITION = "ai_frontier_lab_relative_strength"
+UNIT_ECONOMICS = "ai_model_unit_economics"
 
 _DIRECTION = {"expanding": "up", "confirmed_expansion": "up", "provisional_expansion": "up",
               "crossed": "up", "contracting": "down", "stable": "flat", "mixed": "flat",
@@ -182,11 +189,31 @@ def _observe(observer: str) -> dict[str, Any]:
                              workflow_scope={"sector": "ai_hardware", "layer": "L1_app"})
 
 
+def _direct_readers() -> dict[str, Callable[[Any], list[SeriesPoint]]]:
+    from . import l1_lab_readings
+
+    return {LAB_COMPETITION: l1_lab_readings.lab_competition_points,
+            UNIT_ECONOMICS: l1_lab_readings.unit_economics_points}
+
+
 def fetch(*, lookback_months: int = 6, observer: str, **_ignored: Any) -> list[SeriesPoint]:
     """Run one governed observer and return its readings as interpreted points ([] when it cannot be read)."""
+    from ..products.base import get_data_products
+
+    direct = _direct_readers()
+    if observer in direct:
+        return direct[observer](get_data_products())
     if observer not in CONVERTERS:
         raise ValueError(f"unknown governed observer {observer!r}")
     packet = _observe(observer)
-    if packet.get("status") != "ok":
-        return []
-    return CONVERTERS[observer](packet)
+    points = CONVERTERS[observer](packet) if packet.get("status") == "ok" else []
+    if observer == COMMERCIALIZATION:
+        # The company-disclosed revenue series (Anthropic's 424B4 / S-1 quarters) is its own speaker and its own
+        # trend cell; it does not depend on the third-party packet being readable.
+        from .l1_lab_readings import disclosure_revenue_points
+
+        try:
+            points += disclosure_revenue_points(get_data_products())
+        except Exception as exc:  # noqa: BLE001 - the third-party readings still stand without it
+            log.warning("governed observer: company-disclosed revenue unavailable: %s", exc)
+    return points

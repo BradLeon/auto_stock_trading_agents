@@ -86,6 +86,9 @@ layers:
     # xAI 已于 2026-02 并入 SpaceX，后者 2026-05-20 递 S-1、以 SPCX 上市并出财报，
     # 所以它不再是「无票据」——已登记为 entities.yaml 的 SPCX 并进入 L2 各命题的证人表。
     private: [OpenAI]                        # 无票据，供 LLM 参考需求侧（Anthropic 已上市，见 tickers 的 ANT）
+    # 2026-12-08（用户决定）：层内排名不用财务截面——ANT 刚上市还没财报，OpenAI 未上市，GOOG 的财务混合了搜索、云、
+    # 安卓、TPU。改由截面命题 ④ ai_frontier_lab_relative_strength 的逐家读数排名（只排可持仓的 ANT、GOOG，OpenAI 作对照）。
+    name_ranking: evidence_readings
     structure_notes:
       Token经济: config/knowledge/Token经济.md
       资本开支链: config/knowledge/资本开支链.md   # 跨层共同因子（见 docs/archive/KNOWLEDGE.md）
@@ -119,8 +122,13 @@ layers:
     # 读数变成一条观测（说话人、维度、方向、可复核的证据行），含义判读沿用判读器。**历史不足的轴不产出观测**——缺口不是
     # 持平。几个来源的统计主体与分母不同，不做数值合成。
     #
-    # 有意**不声明**的维度：模型公司的收入留存、单位经济、商业模式持续性。观察器自己把它们标为
-    # not_yet_observed；声明一个取不到数据的维度只会把"沉默"做大（本文件 L2/L4 已各踩过一次）。取到数据之后再加。
+    # 2026-12-08（用户确认 l1-claims-draft.md）：L1 回答三件事——
+    #   问 1 基座模型这一层整体在扩张还是见顶：①②③
+    #   问 2 Anthropic、OpenAI、Google 三家谁在相对走强：④（截面命题，层内排名由它的逐家读数给出，不用财务截面）
+    #   问 3 这门生意的单位经济在改善还是恶化：⑤
+    # ④⑤ 和 ② 的公司披露序列由 `data/sources/l1_lab_readings.py` 的确定性读数器给出。
+    # 取不到数据的维度**注释留着、不声明**：声明一个没有读数器的维度只会把"沉默"做大（本文件 L2/L4 已各踩过一次）。
+    # 留存（NRR、大客户数）仍没有可复核的来源，不声明。
     claims:
       # ① 需求是不是在从试验走向可重复的生产工作流
       - id: ai_core_production_workflow_penetration
@@ -155,28 +163,37 @@ layers:
           - {entity: RAMP_AI_INDEX, stance: customer}
           - {entity: ANTHROPIC_ECON_INDEX, stance: supplier}
 
-      # ② 模型公司能不能把使用转成收入
+      # ② 模型公司能不能把使用转成收入（2026-12-08 改：加"可持续"、公司披露成独立序列）
       - id: ai_frontier_labs_commercialization
         kind: common
-        statement: 前沿模型公司正在把持续增长的使用转化为规模化收入
+        statement: 前沿模型公司正在把持续增长的使用转化为规模化、可持续的收入
         horizon: {from: 2026-08-01, to: 2027-12-31}
         concepts:
           - key: frontier_revenue_scale_trend
-            desc: OpenAI、Anthropic 的**年化收入运行率**在已披露的离散期间上的趋势（Sacra、TickerTrends，
-                  以及公司/媒体披露）。运行率不是审计收入；各口径（公司披露 / 媒体 / 第三方估算）分开，
+            desc: 收入与年化运行率的趋势。**公司披露、第三方估算、媒体披露分成独立序列**，各自判趋势，不拼接：
+                  Anthropic 的季度收入来自 424B4 / S-1（说话人 ANTHROPIC，公司披露）；Sacra、TickerTrends 的
+                  年化运行率是第三方估算（说话人是估算方）；OpenAI 只有第三方估算。运行率不是审计收入；
                   缺失月份是真实缺口，不插值
             expect_from: [OPENAI, ANTHROPIC]
+          # 暂缺（2026-12-08）：已签约、未确认的收入（RPO、12 个月内确认占比）。
+          # Anthropic RPO 只有 2 期（历史不足，不出读数）；Google Cloud 积压订单在 10-Q 里，尚未采集。
+          # 取到 3 期可比数据后启用：
+          # - key: contracted_demand_backlog
+          #   desc: 已签约、未确认的收入（RPO）及 12 个月内确认占比；只比同一家的同口径序列
+          #   expect_from: [ANTHROPIC, GOOG]
           - key: routed_token_usage
             desc: OpenRouter 公共路由的 token 用量与厂商竞争格局。只表示**路由用量**，不是全市场用量，
                   也不是收入；与收入趋势方向不一致时并列呈现，不做归因
             expect_from: [OPENROUTER]
         falsifiers:
-          - 任一家的可比收入序列出现下修或连续环比下降
-          - 路由用量持续收缩且收入口径同时放缓
+          - 任一家的同口径收入序列出现下修，或连续两期环比下降
+          - 合同积压连续两期下降，同时收入增速放缓（积压维度暂缺）
+          - 路由用量持续收缩，同时收入口径放缓
         witnesses:
           - {entity: OPENAI, stance: incumbent}
           - {entity: ANTHROPIC, stance: incumbent}
           - {entity: OPENROUTER, stance: customer}
+          # - {entity: GOOG, stance: competitor}   # Google Cloud 积压订单，暂缺
 
       # ③ 前沿能力边界还在不在外扩
       - id: ai_frontier_raw_capability
@@ -197,6 +214,88 @@ layers:
           - 已确认的门槛跨越被撤回（评测方法或数据被修订）
         witnesses:
           - {entity: FRONTIER_BENCHMARKS, stance: regulator}
+
+      # ④ 三家谁在相对走强（2026-12-08 新增，截面命题）
+      # xAI、DeepSeek 的读数只在证据行里作背景，不进实体、不排名。
+      - id: ai_frontier_lab_relative_strength
+        kind: relative
+        entities: [ANTHROPIC, OPENAI, GOOG]     # ANTHROPIC 即 ANT；OPENAI 未上市，只作比较对象；GOOG 指 Google 的模型业务
+        statement: Anthropic、OpenAI、Google 三家在企业采用、开发者使用、能力领先和收入增长上的相对位置，以及谁在走强
+        horizon: {from: 2026-12-01, to: 2027-12-31}
+        concepts:
+          - key: enterprise_paid_adoption_share
+            desc: 企业**实际付费**的厂商份额——Ramp 按厂商的企业付费采用率（月度，多家可同时上升，不是市场份额），
+                  以及 token 花费份额（周度，近 4 周均值对前 4 周）。只覆盖 Ramp 网络里的美国企业
+            expect_from: [RAMP_AI_INDEX]
+            direct: true
+          - key: developer_routing_share
+            desc: 开发者路由份额——OpenRouter 按厂商的 token 份额，近 4 周均值对前 4 周看方向。分母含大量低价模型，
+                  份额会被低价模型放大
+            # 暂缺：估算花费份额（价格 2026-11-27 起才有，历史不足），满 60 天后与 token 份额并列
+            expect_from: [OPENROUTER]
+            direct: true
+          - key: capability_leadership
+            desc: 能力领先——各家在可比第三方评测上领先的项数（至少两家有分；自报结果不算），只在两期都可比的评测上
+                  比较方向；AA 智能指数里各家最佳模型的名次作参照。只在单一评测领先不算能力领先；评测是能力代理，
+                  不是综合排名
+            # 暂缺：仍开着的领先窗口（没有现成数据产品）
+            expect_from: [FRONTIER_BENCHMARKS]
+            direct: true
+          - key: revenue_growth_direction
+            desc: 收入增长**方向**。三家口径不同，只比方向、不比数值：Anthropic 用公司披露季度收入；OpenAI 用第三方估算；
+                  Google 暂缺（见下）
+            # 暂缺（Google，按优先级）：① Gemini 纯经营数据（应用月活、每月 token、企业版 / API 客户数，来自 8-K 附件
+            #   99.1 与电话会，先核实近四季是否都有可比披露）；② 与推理相关的云服务（Google Cloud 收入、营业利润、
+            #   积压订单，10-Q 分部）作代理并标"代理"；③ 对现有业务的赋能（AI Overviews / AI Mode、搜索、Pixel），
+            #   只作定性证据行。采集另立任务，取到后 expect_from 加 GOOG。
+            expect_from: [ANTHROPIC, OPENAI]
+            direct: true
+        falsifiers:
+          - 某家在两个及以上维度同时连续两期下滑（份额下降、领先项减少）→ 它的相对位置下调
+          - 企业口径（Ramp）与开发者口径（OpenRouter）方向相反时，不在采用维度上给出领先结论，两者并列
+          - 能力领先来自单一评测，或来自自报结果 → 不算领先
+        witnesses:
+          - {entity: RAMP_AI_INDEX, stance: customer}
+          - {entity: OPENROUTER, stance: customer}
+          - {entity: FRONTIER_BENCHMARKS, stance: regulator}
+          - {entity: ANTHROPIC, stance: incumbent}      # 自报（公司披露）
+          - {entity: OPENAI, stance: competitor}         # 只有第三方口径
+          - {entity: GOOG, stance: competitor}
+
+      # ⑤ 单位经济在改善还是恶化（2026-12-08 新增）
+      - id: ai_model_unit_economics
+        kind: common
+        statement: 基座模型的单位经济在改善：同等能力的服务成本下降得比售价快，算力投入转化为收入的效率在提高
+        horizon: {from: 2026-12-01, to: 2027-12-31}
+        concepts:
+          - key: compute_input_cost
+            desc: 算力投入成本——H100、H200、B200 的周度按需挂牌租价（中位数）的月度方向。挂牌价不是成交价，
+                  也不是长约价；租价上涨对模型公司是成本压力
+            expect_from: [GPU_RENTAL_INDEX]
+          - key: lab_margin_proxy
+            desc: 毛利代理（1 − 营业成本 ÷ 收入）与算力费用率（算力费用 ÷ 收入），Anthropic 公司披露数按季度计算；
+                  营业成本只有年初至今数，能相减才列季度。是代理，不是公司披露的毛利
+            # 暂缺：OpenAI（只有零星报道，未采）；Google（Gemini 不单独披露，Cloud 营业利润率作代理，待采）
+            expect_from: [ANTHROPIC]
+          # 暂缺（2026-12-08）：以下三项数据已在采，历史不足，读数器在满足条件后再接——
+          # - key: flagship_price_trend
+          #   desc: 各家旗舰模型 API 售价（输入 / 输出，同代可比）的走势；降价本身不是坏事，要和成本对照看
+          #   expect_from: [OPENROUTER]        # OpenRouter 日度价格 2026-11-27 起，满 60 天（2027-01-26）后
+          # - key: cost_per_capability
+          #   desc: 达到同等能力的成本——AA 单任务成本、跑完一次智能指数的成本
+          #   expect_from: [ARTIFICIAL_ANALYSIS]  # AA 2026-11-27 起，同上
+          # - key: commitment_coverage
+          #   desc: 合同积压对算力承诺付款的覆盖（RPO ÷ 承诺付款）
+          #   expect_from: [ANTHROPIC]         # 只有 1 期，满 3 期后
+        falsifiers:
+          - 毛利代理连续两季下降，同时算力费用率上升
+          - 旗舰售价降幅连续两期快于单位能力成本降幅（降价在吃毛利；售价与能力成本维度暂缺）
+          - GPU 租价上涨，同时旗舰售价下降（成本与售价的剪刀差在收窄）
+        witnesses:
+          - {entity: ANTHROPIC, stance: incumbent}
+          - {entity: GPU_RENTAL_INDEX, stance: supplier}
+          # - {entity: OPENROUTER, stance: customer}            # 售价，暂缺
+          # - {entity: ARTIFICIAL_ANALYSIS, stance: regulator}  # 单任务成本，暂缺
     # ========================================================================
 
   - key: L2_cloud

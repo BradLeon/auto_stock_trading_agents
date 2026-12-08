@@ -128,3 +128,18 @@
   ANT、NVDA 层内无排名、不列为可加。今晚周期的 record_posture 会写入当晚账本的新审查。
 - 定向测试：名称、投影、调仓提示、层映射、主理人与层评审相关，失败 4 项均为既有（test_chief 1、test_layer_review 3），
   test_sector_allocation input_refs 1 项亦为既有。
+
+## 12-08 夜：L1 命题 ②④⑤ 与证据读数排名（D11）
+
+- 用户 12-08"按草案确认"（`l1-claims-draft.md`）。写入 `ai_hardware.yaml`：② 加"可持续"、公司披露成独立序列、合同积压注释留着；
+  ④ `ai_frontier_lab_relative_strength`（relative，ANTHROPIC / OPENAI / GOOG，四维 direct）；⑤ `ai_model_unit_economics`
+  （GPU 租价、毛利代理；售价、单位能力成本、承诺覆盖注释留着）；L1 `name_ranking: evidence_readings`；删除"有意不声明"注释。
+- 生产只读副本（12-08 17:35）试采：商业化 +1（Anthropic 2026Q3 季度收入 169.6 亿美元，环比 +47%，7 个季度 expanding）、
+  竞争力 +13、单位经济 +5；第二次采集不再写入。不调模型重放 L1 命题聚合：② 只剩 OPENAI 沉默（只有第三方口径），
+  ④ ANTHROPIC 5 簇、OPENAI 5 簇、GOOG 3 簇，⑤ 3 簇。
+- 读数要点：Ramp token 花费份额三家 4 周持平（Anthropic 55.5%、OpenAI 40.2%、Google 1.5%）；Ramp 采用率 Anthropic、OpenAI
+  3 个月各 +1.7pp、+1.1pp，Google 无该行；OpenRouter 份额三家均下降（DeepSeek 占 45.8%）；第三方评测领先 Anthropic 6/9、
+  OpenAI 1、Google 1，同口径 3 项上 28 天无变化；GPU 租价 H100/H200/B200 上行；Anthropic 算力费用率 58%（趋势 mixed，
+  Q2 48% 后回升）、毛利代理 86%（expanding，缺 2026Q1/Q2 单季）。
+- 定向测试：新增 `tests/test_l1_lab_readings.py` 8 项；名称、投影、调仓提示、观察器、来源、层映射共 82 项通过；
+  层评审 3 项、行业配置 input_refs 1 项、ai_hardware 配置血缘 1 项为既有失败。

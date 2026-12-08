@@ -114,6 +114,11 @@ def build_context(cfg: SectorConfig, layer, *, basket=None, prior: LayerVerdict 
 
 
 def _basket_block(layer, basket) -> str:
+    if getattr(layer, "name_ranking", "financial") == "evidence_readings":
+        # 12-08: this layer's members have no comparable financials; their relative strength is the cross-section
+        # claim's per-name readings (in the claim evidence above), and the sector allocation ranks by those.
+        return ("## 截面排名\n本层**不用财务截面排名**（成员缺可比财务：新上市未出财报、未上市、或财务混合多项业务）。"
+                "层内相对强弱以截面命题的逐家读数为准（见命题证据）；给个股判断时引用那些读数，不要引用财务名次。")
     if not basket.rows or not basket.cross_section_applicable:
         names = "、".join(r.symbol for r in basket.rows)
         return ("## 截面排名\n"
@@ -293,7 +298,8 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
     gaps = []
     if not verdict.has_claims:
         gaps.append("本层没有声明命题（配置缺口）")
-    if not verdict.cross_section_applicable:
+    evidence_ranked = getattr(layer, "name_ranking", "financial") == "evidence_readings"
+    if not verdict.cross_section_applicable and not (evidence_ranked and readings):
         gaps.append("本层可比样本不足，没有层内排序")
     event_fields = dict(getattr(verdict, "event_fields", None) or {})
     gaps += list(event_fields.pop("gaps", []))

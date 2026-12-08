@@ -123,7 +123,8 @@ sources:
                task_production_depth]
     direction_from: [yoy]            # unused: governed points carry their own direction
   l1_frontier_labs_commercialization:
-    label: 前沿模型公司商业化（Sacra / TickerTrends 收入运行率 + OpenRouter 路由用量）
+    # 2026-12-08: 另加 Anthropic 公司披露的季度收入（424B4 / S-1），说话人 ANTHROPIC，与第三方估算分开成序列。
+    label: 前沿模型公司商业化（公司披露季度收入 + Sacra / TickerTrends 收入运行率 + OpenRouter 路由用量）
     adapter: governed_observer
     params: {observer: ai_frontier_labs_commercialization}
     entity: OPENAI
@@ -142,6 +143,32 @@ sources:
     observation_type: research
     cadence: weekly
     concepts: [capability_frontier_extension, capability_threshold_crossing]
+    direction_from: [yoy]
+  # 2026-12-08: L1 命题 ④⑤ 没有出报告的观察器，读数器在 data/sources/l1_lab_readings.py，直接读数据产品，
+  # 规则同上（历史不足不出观测）。④ 是截面命题：观测的 entity 是被比较的那家（ANTHROPIC / OPENAI / GOOG），
+  # 说话人是数据提供方（RAMP_AI_INDEX / OPENROUTER / FRONTIER_BENCHMARKS / 公司自己）。
+  l1_frontier_lab_competition:
+    label: 前沿模型公司相对竞争力（Ramp 企业付费、OpenRouter 路由份额、评测领先、收入方向）
+    adapter: governed_observer
+    params: {observer: ai_frontier_lab_relative_strength}
+    entity: RAMP_AI_INDEX
+    entities: [ANTHROPIC, OPENAI, GOOG, OPENROUTER, FRONTIER_BENCHMARKS]
+    stance: customer
+    observation_type: reported_actual
+    cadence: weekly
+    concepts: [enterprise_paid_adoption_share, developer_routing_share, capability_leadership,
+               revenue_growth_direction]
+    direction_from: [yoy]
+  l1_model_unit_economics:
+    label: 模型层单位经济（GPU 挂牌租价、Anthropic 披露的算力费用率与毛利代理）
+    adapter: governed_observer
+    params: {observer: ai_model_unit_economics}
+    entity: GPU_RENTAL_INDEX
+    entities: [ANTHROPIC]
+    stance: supplier
+    observation_type: reported_actual
+    cadence: weekly
+    concepts: [compute_input_cost, lab_margin_proxy]
     direction_from: [yoy]
 
 # ==============================================================================

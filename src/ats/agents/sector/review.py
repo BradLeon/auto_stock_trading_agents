@@ -448,19 +448,19 @@ def _cross_section_divergence(review) -> list[dict]:
     return out
 
 
-# D5 (l1-model-layer-coverage, user 2026-12-08): a member without a financial cross-section takes this share of its
-# layer's budget from the layer analyst's call, the same ladder as `layer_utilization` (超配/标配/低配).
-NON_QUANT_SHARE = {"增持": 1.0, "持有": 0.6, "减持": 0.3}
+# D5 (l1-model-layer-coverage): a member without a financial cross-section shows the layer analyst's call but is
+# NOT sized. Sizing it from `stance × layer budget` (12-08 morning) squeezed the ranked names in layers with several
+# such members (L2 MSFT 15.7% -> 7.2%); the user withdrew it the same day: a cross-section ranks relative strength,
+# it does not size every member. Layer-level output is to become caps + rebalancing advice (D5 to be redesigned).
 NON_QUANT = "非量化"
 NO_CALL = "无判断"
 
 
 def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tuple[list[dict], list[str]]:
-    """Names of one layer: cross-section weights, plus members sized from the analyst's call (D5).
+    """Names of one layer: cross-section weights as before, plus members without a row (D5, unsized).
 
-    Cross-section rows keep their weight; a member with no usable row takes `NON_QUANT_SHARE[stance] × budget`
-    and is marked 非量化; a member with neither appears as 无判断 with no weight. When the weights add up past
-    the budget they are all scaled down by the same factor (user 2026-12-08), so ranks and ratios hold.
+    A member with no usable row but with an analyst call appears as 非量化 with the call and no weight; a member
+    with neither appears as 无判断 with no weight and a gap line.
     """
     calls = {c.symbol: c for c in v.name_calls}
     picked, gaps = [], []
@@ -484,9 +484,7 @@ def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tup
             continue
         c, row = calls.get(sym), rows.get(sym)
         if c is not None and sym in members:
-            share = NON_QUANT_SHARE.get(c.stance, NON_QUANT_SHARE["持有"])
-            picked.append(entry(sym, view=c.stance, weight=None if budget is None else share * budget,
-                                rationale=c.rationale or "", subgroup=c.subgroup,
+            picked.append(entry(sym, view=c.stance, rationale=c.rationale or "", subgroup=c.subgroup,
                                 self_reported_only=c.self_reported_only, basis=NON_QUANT, rank=10**5))
         elif c is not None:
             # A call on a name outside the roster (a cohort peer sized in its own layer): shown, never sized here.
@@ -495,34 +493,13 @@ def _layer_names(v, rows: dict, budget: float | None, members: list[str]) -> tup
         else:
             picked.append(entry(sym, basis=NO_CALL, rank=10**7))
             gaps.append(f"{sym} 没有财务截面，层分析师也没有给出判断，名称权重空缺")
-    total = sum(n["weight"] or 0.0 for n in picked)
-    if budget is not None and total > budget > 0 and any(n["basis"] == NON_QUANT for n in picked):
-        factor = budget / total
-        for n in picked:
-            if n["weight"] is not None:
-                n["weight"] *= factor
     picked.sort(key=lambda n: n["_rank"])
-    # Ranked names are capped at five per layer (prompt readability); members sized from a call, or left without
-    # one, always show — dropping them is the gap D5 closes.
+    # Ranked names are capped at five per layer (prompt readability); members without a row always show.
     capped = [n for n in picked if n["basis"] in ("quant", "")]
     shown = capped[:5] + [n for n in picked if n["basis"] in (NON_QUANT, NO_CALL)]
     for n in shown:
         n.pop("_rank")
     return shown, gaps
-
-
-def _position_caps(names: list[dict], splits: Mapping[str, Mapping[str, float]]) -> list[dict]:
-    """D4: for a name split across layers, the holding at which every layer stays within its name weight."""
-    out = []
-    for sym, split in sorted(splits.items()):
-        by_layer = {n["layer"]: n["weight"] / split[n["layer"]] for n in names
-                    if n["symbol"] == sym and n["layer"] in split and n["weight"] is not None and split[n["layer"]]}
-        if not by_layer:
-            continue
-        binding = min(by_layer, key=by_layer.get)
-        out.append({"symbol": sym, "cap": round(by_layer[binding], 6), "binding_layer": binding,
-                    "by_layer": {k: round(w, 6) for k, w in sorted(by_layer.items())}})
-    return out
 
 
 def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), rotation_available=None,
@@ -532,7 +509,7 @@ def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), ro
     Everything here already exists in the review (layer verdicts, per-layer budgets, baskets, name calls);
     until 2026-10-17 only the sector-level stance reached the projection, so the Chief could not see layers or
     names. `members` {layer: [symbol]} lets a member with no cross-section row still appear (D5); `splits`
-    {symbol: {layer: fraction}} marks multi-layer names and yields their holding caps (D4).
+    {symbol: {layer: fraction}} marks multi-layer names with their layer fraction (D4; no holding cap since 12-08).
     """
     from ...schemas.sector import allocation_for_status
 
@@ -565,7 +542,7 @@ def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), ro
     out = {"layers": layers, "names": names, "fact_refs": sorted(projection_refs.values())[:20],
            "cross_section_divergence": _cross_section_divergence(review),
            "rotation_advice": (review.rotation_advice or "").strip()[:400],
-           "missing_layers": sorted(missing_layers), "position_caps": _position_caps(names, splits)}
+           "missing_layers": sorted(missing_layers)}
     if rotation_available is not None:
         out["rotation_available"] = bool(rotation_available)
     return out

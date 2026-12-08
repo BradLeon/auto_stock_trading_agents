@@ -27,26 +27,17 @@ def _names(out, layer):
     return {n["symbol"]: n for n in out["names"] if n["layer"] == layer}
 
 
-def test_a_member_without_a_cross_section_takes_its_share_and_the_layer_is_scaled_into_budget():
+def test_a_member_without_a_cross_section_shows_the_call_but_is_not_sized():
+    # 12-08: sizing it from stance × budget squeezed ranked names; withdrawn by the user the same day.
     review = _review(("L1_app", [BasketRow(symbol="GOOG", rank=1, weight=0.15)],
                       [LayerNameCall(symbol="ANT", stance="持有", rationale="披露的 RPO 覆盖率仅 1 期")]))
     out = allocation_extras(review, {"L1_app": 0.15}, {}, members={"L1_app": ["ANT", "GOOG"]})
     names = _names(out, "L1_app")
 
-    assert names["ANT"]["basis"] == "非量化" and names["ANT"]["view"] == "持有"
-    assert names["GOOG"]["basis"] == "quant"
-    # GOOG 1.0 and ANT 0.6 of the budget, scaled together into 15% (user 2026-12-08)
-    assert names["GOOG"]["weight"] == pytest.approx(0.15 / 1.6)
-    assert names["ANT"]["weight"] == pytest.approx(0.09 / 1.6)
-    assert sum(n["weight"] for n in names.values()) == pytest.approx(0.15)
+    assert names["ANT"]["basis"] == "非量化" and names["ANT"]["view"] == "持有" and names["ANT"]["weight"] is None
+    assert names["GOOG"]["basis"] == "quant" and names["GOOG"]["weight"] == pytest.approx(0.15)   # untouched
+    assert "position_caps" not in out
     tp.SectorAllocationPayload(sector="x", stance="overweight", target_weight=0.15, rationale="r", **out)
-
-
-def test_weights_within_budget_are_not_scaled():
-    review = _review(("L1_app", [BasketRow(symbol="GOOG", rank=1, weight=0.04)],
-                      [LayerNameCall(symbol="ANT", stance="减持")]))
-    names = _names(allocation_extras(review, {"L1_app": 0.15}, {}, members={"L1_app": ["ANT", "GOOG"]}), "L1_app")
-    assert names["GOOG"]["weight"] == pytest.approx(0.04) and names["ANT"]["weight"] == pytest.approx(0.045)
 
 
 def test_a_member_with_neither_appears_without_a_weight_and_with_a_gap():
@@ -59,7 +50,7 @@ def test_a_member_with_neither_appears_without_a_weight_and_with_a_gap():
     assert _names(out, "L1_app")["GOOG"]["weight"] == pytest.approx(0.15)       # nothing to scale
 
 
-def test_a_multi_layer_name_appears_per_layer_with_its_fraction_and_a_holding_cap():
+def test_a_multi_layer_name_appears_per_layer_with_its_fraction_and_no_holding_cap():
     split = {"GOOG": {"L1_app": 0.3, "L2_cloud": 0.5, "L5_chip_design": 0.2}}
     review = _review(("L1_app", [BasketRow(symbol="GOOG", rank=1, weight=0.045)], []),
                      ("L2_cloud", [BasketRow(symbol="GOOG", rank=1, weight=0.10)], []),
@@ -68,9 +59,7 @@ def test_a_multi_layer_name_appears_per_layer_with_its_fraction_and_a_holding_ca
 
     assert [(n["layer"], n["layer_fraction"]) for n in out["names"]] == \
         [("L1_app", 0.3), ("L2_cloud", 0.5), ("L5_chip_design", 0.2)]
-    cap = out["position_caps"][0]
-    assert cap["symbol"] == "GOOG" and cap["cap"] == pytest.approx(0.15) and cap["binding_layer"] == "L1_app"
-    assert cap["by_layer"] == pytest.approx({"L1_app": 0.15, "L2_cloud": 0.20, "L5_chip_design": 0.20})
+    assert "position_caps" not in out
 
 
 def test_the_layer_projection_carries_the_analyst_calls_and_old_payloads_keep_their_hash():

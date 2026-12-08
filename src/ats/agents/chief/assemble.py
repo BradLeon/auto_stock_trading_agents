@@ -794,19 +794,16 @@ def projection_context_block(detail: list[dict], focus: dict | None = None,
             if payload.get("layers"):
                 head += (f" · {len(payload['layers'])} 层 / {len(payload.get('names', []))} 个标的"
                          + ("" if payload.get("rotation_available") in (None, True) else " · 轮动合成不可用"))
-            no_call = []
+            calls, no_call = [], []
             for n in payload.get("names") or []:
-                if n.get("basis") == "非量化" and n.get("weight") is not None:
-                    head += (f"\n    名称（{n['layer']}）{n['symbol']} {n.get('view') or ''} 权重 {n['weight']:.1%}"
-                             "（非量化：层分析师判断换算，无财务截面）")
+                if n.get("basis") == "非量化":
+                    calls.append(f"{n['layer']} {n['symbol']} {n.get('view') or '—'}")
                 elif n.get("basis") == "无判断":
                     no_call.append(f"{n['layer']} {n['symbol']}")
-            if no_call:      # one line: up to ~15 members lack both, one row each drowned the rest (12-08)
-                head += f"\n    无名称权重（无财务截面、无层分析师判断）：{'、'.join(no_call)}"
-            for cap in payload.get("position_caps") or []:
-                parts = "、".join(f"{k} {v:.1%}" for k, v in cap["by_layer"].items())
-                head += (f"\n    多层成员 {cap['symbol']} 持仓上限 {cap['cap']:.1%}（各层名称权重÷归层比例取最小，"
-                         f"由 {cap['binding_layer']} 决定；{parts}）")
+            if calls:        # unsized since 12-08: a call, not a weight
+                head += f"\n    无截面成员（层分析师判断，不给权重）：{'、'.join(calls)}"
+            if no_call:
+                head += f"\n    无截面、无判断：{'、'.join(no_call)}"
             for d in payload.get("cross_section_divergence") or []:
                 moat = f" moat={d['moat_pricing']:+.1f}" if d.get("moat_pricing") is not None else ""
                 head += (f"\n    截面（{d['layer']}）{d['symbol']} 量化第{d['quant_rank']} → 复合第{d['rank']}{moat}"

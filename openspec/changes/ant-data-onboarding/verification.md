@@ -1524,6 +1524,21 @@ TickerTrends 新增的 6 行（原文摘录供抽查）：
 - SEC 发现任务"通过"不等于覆盖了 ANT：`sec_edgar_discovery_*` 只查"财报前 3 天到后 1 天"的公司，而 ANT 的财报日历两个源当晚都报无日期（`finnhub-cal:ANT`、`yf-cal:ANT`，20:02）。在 ANT 有财报日期前，SEC 发现与正文不会为它运行；真实验收仍在 `ant-data-followups` 1.1。
 - `company_financials_sec_daily.ANT` 修复（8ff7616，来源层：没有任何定期报告事实时记为 no_change，原因 `no_periodic_filing_yet`）：12-07 22:33 定时重试为 `no_change`（入库运行 `2bceeb4e…`），看板灯色"正常"、连续失败清零。14.4、14.5 的 ANT 部分仍不勾：`company_financials_weekly.ANT` 尚未到周计划时间。
 - 14.5 另有一处待定（22:35 看板）：`company_financials_sec_daily` 各标的行的"数据最新"都显示"入库 12-02 15:41"，是整个数据集的最近入库时间，不是该标的自己的；ANT 没有任何 SEC 财务数据，按 14.5"取不到时显示'未登记'"应为"未登记"。这是看板既有口径（12-04 核对 17 个任务时未区分），勾选 14.5 前要先定：改看板按标的取，还是接受数据集口径。
+- 处理（2026-12-08，用户选"按标的取"）：看板对按标的拆分、且数据源保存按标的结构化序列的任务（SEC 财务、第三方周度财务、公司 IR 财务、一致预期四组），改为取该标的自己的最近入库时间；三组公司财务同时显示该标的已结束期间中最晚的数据期。该标的没有数据时显示"未登记"，不再借用同一数据源的统一时间。规格增量补一条（`specs/workflow/ops-dashboard`）。看板定向测试 18 项通过；重启 serve 后 12-08 看板摘录如下：
+
+  | 任务 | 标的 | 数据最新（改后） |
+  |---|---|---|
+  | company_financials_sec_daily | ANT | 未登记（原显示"入库 12-02 15:41"） |
+  | company_financials_sec_daily | GOOG | 入库 10-30 15:12，数据期 2026-09-30 |
+  | company_financials_sec_daily | NVDA | 入库 10-22 11:38，数据期 2026-07-26 |
+  | company_financials_sec_daily | MRVL | 入库 12-02 15:41，数据期 2026-10-31 |
+  | company_financials_weekly | ANT | 未登记（原显示"入库 11-21 17:12"） |
+  | company_financials_weekly | SKHY | 未登记（DefeatBeta 无 SKHY，原同样借用 11-21） |
+  | company_financials_weekly | NVDA | 入库 11-21 15:40，数据期 2026-10-31 |
+  | company_financials_issuer_ir_daily | SKHY | 入库 12-01 15:49，数据期 2026-09-30 |
+  | consensus_daily | ANT | 入库 12-07 15:02（一致预期不显示数据期） |
+
+  按标的查询耗时 0.81 秒，整页加载约 1.7 到 2.1 秒。14.5 的 ANT 部分"取不到时显示'未登记'"现已满足；仍等 `company_financials_weekly.ANT` 周六首跑后与 14.4 一起对账再勾选。
 
 ## 遗留任务拆出（2026-12-07）
 

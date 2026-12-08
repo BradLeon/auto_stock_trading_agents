@@ -244,6 +244,46 @@ def _data_times(data_conn, jobs) -> dict[str, DataTime]:
     return out
 
 
+# Datasets whose period_end is a reporting period that has already happened (a financial statement); for others
+# (consensus estimates point at future periods) a per-entity row shows no 数据期.
+_PERIOD_DATASETS = ("company_financials",)
+
+
+def _entity_data_times(data_conn, jobs, today: str) -> tuple[set[str], dict[tuple[str, str], DataTime]]:
+    """Per (source id, entity) data time for per-entity jobs on structured sources.
+
+    2026-12-08 (ANT 14.5): the source-level time is one value shared by every ticker, so ANT — with no SEC or
+    DefeatBeta data at all — showed another ticker's 入库 time, and a ticker stuck on an old quarter was masked
+    by its neighbours. Returns the sources this store keeps per-entity series for (a job on one of them shows
+    未登记 when its entity has none) and the newest fetch time / ended period for each pair that has data."""
+    wanted: dict[str, set[str]] = defaultdict(set)
+    for job in jobs:
+        if job.entity:
+            for s in job.sources:
+                wanted[s].add(job.entity)
+    covered: set[str] = set()
+    out: dict[tuple[str, str], DataTime] = {}
+    if not wanted or not _rows(data_conn, "SELECT 1 FROM structured_observations LIMIT 1"):
+        return covered, out
+    placeholders = ",".join("?" * len(_PERIOD_DATASETS))
+    for source, entities in sorted(wanted.items()):
+        if not _rows(data_conn, "SELECT 1 FROM structured_series WHERE source_id = ? LIMIT 1", (source,)):
+            continue
+        covered.add(source)
+        ents = sorted(entities)
+        for r in _rows(data_conn,
+                       "SELECT s.entity_id AS entity, max(o.fetched_at) AS at, "
+                       f"max(CASE WHEN s.dataset_id IN ({placeholders}) AND o.period_end <= ? "
+                       "THEN o.period_end END) AS period "
+                       "FROM structured_series s JOIN structured_observations o ON o.series_id = s.series_id "
+                       f"WHERE s.source_id = ? AND s.entity_id IN ({','.join('?' * len(ents))}) "
+                       "GROUP BY s.entity_id", (*_PERIOD_DATASETS, today, source, *ents)):
+            at = parse_time(r["at"])
+            if at:
+                out[(source, r["entity"])] = DataTime("入库", at, str(r["period"] or ""))
+    return covered, out
+
+
 def source_rows(paths: DashboardPaths, now: datetime | None = None, days: int = 30) -> list[SourceRow]:
     from ...data.refresh import PARTIAL_ROUTE_REASON, load_plan
 
@@ -264,6 +304,7 @@ def source_rows(paths: DashboardPaths, now: datetime | None = None, days: int = 
         by_job[r["job_id"]].append(r)
     with read_only(paths.data) as dc:
         times = _data_times(dc, plan.jobs)
+        covered, entity_times = _entity_data_times(dc, plan.jobs, now.date().isoformat())
 
     out = []
     for job in plan.jobs:
@@ -296,7 +337,7 @@ def source_rows(paths: DashboardPaths, now: datetime | None = None, days: int = 
                 row.failed_routes = row.failed_routes or code[len(PARTIAL_ROUTE_REASON):].replace(",", "、")
         row.last_healthy_at = parse_time((healthy.get(job.id) or {}).get("completed_at"))
         row.last_new_at = parse_time((new.get(job.id) or {}).get("completed_at"))
-        row.data_time = _job_data_time(job, times, row)
+        row.data_time = _job_data_time(job, times, row, covered, entity_times)
         row.light, row.light_reason = assess(job.enabled, job.freshness_slo_days, row.last_healthy_at, now,
                                              row.consecutive_failures, _interval_days(job),
                                              row.consecutive_partial, row.failed_routes)
@@ -304,10 +345,18 @@ def source_rows(paths: DashboardPaths, now: datetime | None = None, days: int = 
     return out
 
 
-def _job_data_time(job, times: dict[str, DataTime], row: SourceRow) -> DataTime:
-    """The newest data time of the job's sources; extraction jobs show when they last produced something."""
+def _job_data_time(job, times: dict[str, DataTime], row: SourceRow, covered: set[str] = frozenset(),
+                   entity_times: dict[tuple[str, str], DataTime] | None = None) -> DataTime:
+    """The newest data time of the job's sources; extraction jobs show when they last produced something.
+
+    A per-entity job on a structured source reads its own entity's data and never borrows the source-level
+    time of other tickers: no data for the entity is 未登记."""
     if job.domain == "derived" and job.id.startswith(_EXTRACTION_PREFIXES):
         return DataTime("产出", row.last_new_at)
+    if job.entity and covered.intersection(job.sources):
+        own = [(entity_times or {}).get((s, job.entity)) for s in job.sources if s in covered]
+        own = [t for t in own if t and t.at]
+        return max(own, key=lambda t: t.at) if own else DataTime()
     found = [times[s] for s in job.sources if s in times and times[s].at]
     if found:
         return max(found, key=lambda t: t.at)

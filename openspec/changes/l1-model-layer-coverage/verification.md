@@ -62,3 +62,16 @@
   - 生产库只读副本重放 67 份历史评审：按新规则 9 份会被拒收（20/459 项；NVDA 2、ASML 2、TSLA 2、GOOG 1、AVGO 1、COHR 1），
     不合规项主要是 `expectation: …` 写法与无前缀的中文句子；评审 skill 已写明四种合法写法。
   - 定向测试：工作树 17 项、主工作树（含他人未提交改动）28 项通过。
+
+## 12-08：第三段合并与重跑
+
+- 3.1–3.3：用户 12-08 要求合并；合并提交 f8386a7 进主工作树 `feat/provenance-observability`，合并前 `config/risk.yaml`、
+  `config/sectors/ai_hardware.yaml` 备份于 `var/backups/l1-merge3-20261208/`。定向测试 34 项通过；
+  `test_config_lineage_content_hash[sectors/ai_hardware.yaml]` 1 项失败，合并前 HEAD 上同样失败（既有）。合并后重启调度。
+- 合并改变层评审与行业配置的配置版本，经用户同意立即重跑
+  `ats workflow run --task sector-review --scope-kind sector --scope-id ai_hardware`（run-6106254e42e7…，09:51–10:05 北京时间）：
+  - 8 个层评审 + 行业复核全部 succeeded、attempts 1；9 份投影均记录新配置版本（risk.yaml `df45f485…`、ai_hardware.yaml `25a3f763…`）。
+  - 模型请求 35 次、约 $0.037：证据裁决 18（成本未计）、层分析 8、结构分析 8、层轮动 1。比事先报的约 27 次多 8 次，多在证据裁决
+    （12-07 那次为 9 次）。
+  - 行业配置的名称里 GOOG 出现在 L1_app、L2_cloud、L5_chip_design 三层；ANT 仍无名称权重（无财务截面，属第二段待办）。
+  - 重启后调度未补跑主理人，未多发请求；今晚 21:00 主理人以新投影为准，待核对。

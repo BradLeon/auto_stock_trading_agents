@@ -674,6 +674,8 @@ DISPATCH_RETIRED = {
 
 def workflow_command(args, *, parser) -> int:
     """Phase E task execution and read-only run/trigger ledger inspection."""
+    if getattr(args, "no_reuse", False) and (args.trigger_kind != "manual" or not args.reason.strip()):
+        parser.error("--no-reuse 仅用于 manual 触发，且须带 --reason")
     from ..workflow.store import WorkflowStore
 
     store = WorkflowStore()
@@ -795,7 +797,8 @@ def workflow_command(args, *, parser) -> int:
 
     result = service.dispatch(trigger, request=request, plan_factory=plan_factory,
                               dispatcher=Dispatcher(workflow_store=store, vintage_resolver=default_data_vintage,
-                                                    product_health=product_health_gate))
+                                                    product_health=product_health_gate,
+                                                    force_recompute_reason=(args.reason if args.no_reuse else "")))
     from ..workflow.report_publishers import publish
 
     reports = publish(workflow_id, result, store_path=store.path)
@@ -3617,6 +3620,8 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--reason", default="", help="retry: audited compensation reason")
     wf.add_argument("--decision-profile", default="")
     wf.add_argument("--decision-cycle", action="store_true")
+    wf.add_argument("--no-reuse", action="store_true",
+                    help="run: 不复用已有投影、全部重算（仅 manual 触发；须带 --reason，写入每个任务的复用记录）")
     wf.add_argument("--inputs-json", default="{}")
     wf.add_argument("--as-of", default="", help="显式冻结的 ISO 8601 as-of 时点")
     wf.add_argument("--status", default="")

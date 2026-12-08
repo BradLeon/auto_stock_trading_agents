@@ -156,8 +156,14 @@ class Dispatcher:
                  chief_runner: Callable[[Any, list[dict]], Any] | None = None,
                  calendar_store: Any = None,
                  vintage_resolver: Callable[[Any, Any, dict], list[str]] | None = None,
-                 product_health: Callable[[str], dict | None] | None = None):
+                 product_health: Callable[[str], dict | None] | None = None,
+                 force_recompute_reason: str = ""):
         self.workflow_store = workflow_store or WorkflowStore()
+        # Manual, audited override (`ats workflow run --no-reuse --reason ...`): every task recomputes even when
+        # an earlier projection would validate. Reuse checks inputs, data vintage, config lineage and schema, not
+        # code, so a code change that adds content to a projection is otherwise invisible until the data moves.
+        # The reason is written into each attempt's reuse decision. Empty = normal reuse.
+        self.force_recompute_reason = (force_recompute_reason or "").strip()
         # Optional pre-run data-product check (`consumer_health.gate`): given a task ID, the failed health of
         # the data products its consumer reads, or None. Production entry points inject it; it is consulted
         # only when a task would actually run (not when an earlier projection is reused), at most once per
@@ -341,8 +347,12 @@ class Dispatcher:
                         pending.pop(key)
                         made_progress = True
                         continue
-                    reusable, reuse_detail = self._select_reusable(
-                        memory, task, input_refs, data_refs, plan.as_of)
+                    if self.force_recompute_reason:
+                        reusable, reuse_detail = None, {"decision": "recompute", "reason": "forced",
+                                                        "forced_reason": self.force_recompute_reason}
+                    else:
+                        reusable, reuse_detail = self._select_reusable(
+                            memory, task, input_refs, data_refs, plan.as_of)
                     if reusable is None and self.product_health is not None:
                         if task.task_id not in product_health:
                             product_health[task.task_id] = self.product_health(task.task_id)

@@ -383,3 +383,34 @@ def test_unhealthy_data_products_block_the_task_before_it_runs(tmp_path, db_path
     outcome = result.outcomes[0]
     assert outcome.status == "blocked" and "no indicator series stored" in outcome.detail
     assert WorkflowStore(db_paths).attempts_for_run(plan.run_id)[0]["error_code"] == "data_product_unhealthy"
+
+
+def test_a_forced_recompute_ignores_a_reusable_projection_and_records_why(tmp_path, db_paths):
+    config = _config(tmp_path, targets=("AAA",))
+    calls = []
+    adapters = {task_id: (lambda context: _fake_adapter(context, calls=calls, lock=Lock()))
+                for task_id in TASK_ROLE}
+
+    def make_plan(run_id):
+        return build_plan(requested_tasks=("macro-review",),
+                          scope=ProjectionScope(kind="portfolio"), trigger=_trigger().model_copy(update={"scheduled_for": f"2026-09-24T00:0{run_id[-1]}:00+00:00"}),
+                          as_of="2026-09-24T00:00:00+00:00", run_id=run_id,
+                          config_dir=config,
+                          task_inputs={"data_vintage_refs": ["macro@2026-09-24"]})
+
+    Dispatcher(workflow_store=WorkflowStore(db_paths), adapters=adapters).dispatch(make_plan("force-1"))
+    forced = Dispatcher(workflow_store=WorkflowStore(db_paths), adapters=adapters,
+                        force_recompute_reason="代码新增投影字段").dispatch(make_plan("force-2"))
+    assert sum(1 for item in calls if item[2] == "start") == 2
+    assert forced.outcomes[0].reused is False
+    decision = WorkflowStore(db_paths).attempts_for_run("force-2")[0]["reuse_decision"]
+    assert decision == {"decision": "recompute", "reason": "forced", "forced_reason": "代码新增投影字段"}
+
+
+def test_no_reuse_needs_a_manual_trigger_and_a_reason(capsys):
+    from ats.runtime.cli import main
+
+    for extra in ([], ["--trigger-kind", "schedule", "--reason", "x"]):
+        with pytest.raises(SystemExit):
+            main(["workflow", "run", "--task", "macro-review", "--no-reuse", *extra])
+        assert "--no-reuse" in capsys.readouterr().err

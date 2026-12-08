@@ -368,6 +368,11 @@ class NameAllocation(_Item):
     # across layers, the fraction of it attributed to this layer. Empty values are dropped from the dump.
     basis: str = ""
     layer_fraction: float | None = Field(default=None, gt=0.0, le=1.0)
+    # D5 revised (12-08): names rank relative strength instead of carrying a weight. `rank` is the position among the
+    # layer's cross-section names (1 = strongest), `ranked` how many were ranked, `quant_rank` the pure-quant rank.
+    rank: int | None = Field(default=None, ge=1)
+    ranked: int | None = Field(default=None, ge=1)
+    quant_rank: int | None = Field(default=None, ge=1)
 
 
 class PositionCap(_Item):
@@ -422,7 +427,7 @@ class SectorAllocationPayload(_Payload):
             if not layer.get("downgrade_reasons"):
                 layer.pop("downgrade_reasons", None)
         for name in body.get("names") or []:
-            for key in ("basis", "layer_fraction"):
+            for key in ("basis", "layer_fraction", "rank", "ranked", "quant_rank"):
                 if name.get(key) in ("", None):
                     name.pop(key, None)
         return json.dumps(body, ensure_ascii=False, sort_keys=True)

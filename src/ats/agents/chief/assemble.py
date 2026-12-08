@@ -71,6 +71,7 @@ def build(*, projection_manifest=None, query_plan=None, account=None,
         raise ReadUnavailable("required Chief projections unavailable: " + gap_report(snapshot, detail))
     ctx.blocks["研究快照（六类投影）"] = projection_context_block(detail, focus=fundamental_focus,
                                                                  at=ctx.as_of)
+    ctx.blocks["层级调仓提示（只提示）"] = rebalance_block(store, detail, ctx.as_of)
     if snapshot.optional_detail or snapshot.optional_excluded:
         ctx.blocks["重大事件评审（可选类别）"] = material_block(snapshot)
     ctx.blocks["事件簇对齐"] = event_alignment_block(store, detail, snapshot.optional_detail)
@@ -78,6 +79,19 @@ def build(*, projection_manifest=None, query_plan=None, account=None,
         ctx.blocks["日历事件（只显示）"] = calendar
     ctx.blocks["战绩反馈"] = _track_record_block(store, history)
     return ctx
+
+
+def rebalance_block(store, detail: list[dict], now) -> str:
+    """D7: the latest fresh sector allocation's layer ranks joined with this cycle's risk review (live book)."""
+    from .rebalance import layer_hints
+
+    fresh = [d for d in detail if d.get("role") == "sector_allocation" and d.get("status") == "fresh"]
+    allocation = (max(fresh, key=lambda d: d["as_of"]).get("payload") or None) if fresh else None
+    try:
+        review = store.latest_risk_review()
+    except Exception as exc:  # noqa: BLE001 - stated, never fatal to the cycle
+        return f"（风控审查不可读：{str(exc)[:120]}；不给层级调仓提示）"
+    return layer_hints(allocation, review, now=now)
 
 
 def calendar_notice_block(as_of, product=None) -> str:

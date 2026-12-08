@@ -239,10 +239,15 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
     assessments = [a for a in (assessments or []) if getattr(a, "layer", layer.key) in ("", layer.key)
                    and getattr(claims.get(a.claim_id), "kind", "") != "risk"]
     members = [t.symbol.upper() for t in layer.tickers]
+    # 5.0 (12-08): evidence is keyed by the company (ANTHROPIC), the roster by the security (ANT). Without this map
+    # a member whose ledger name differs never matched its own readings and always showed "no evidence".
+    from ...config import ledger_entity
+
+    member_of = {ledger_entity(m).upper(): m for m in members}
     witnesses = []
     for claim in layer.claims:
         for w in claim.witnesses:
-            sym = w.entity.upper()
+            sym = member_of.get(w.entity.upper(), w.entity.upper())
             if sym not in members and sym not in witnesses:
                 witnesses.append(sym)
     entities = ([{"symbol": m, "role": "member"} for m in members]
@@ -251,7 +256,7 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
     readings: dict[str, dict] = {}
     for a in assessments:
         for r in getattr(a, "entity_readings", None) or []:
-            sym = r.entity.upper()
+            sym = member_of.get(r.entity.upper(), r.entity.upper())
             row = readings.setdefault(sym, {"claims": [], "best": None})
             row["claims"].append(a.claim_id)
             key = (_STANDING_RANK.get(r.standing, 0), _BASIS_RANK.get(r.basis, 0), r.evidence_clusters)

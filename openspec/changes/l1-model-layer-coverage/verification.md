@@ -110,3 +110,6 @@
 - 同日排查 ANT 进不了 L1 证据链：①截面按证券代码 `ANT` 找证据，证据账本记 `ANTHROPIC`，`projection_extras` 未经
   `ledger_entity` 换名（未登记在任何任务里，第 9.3 验收会因此失败）；②`company_disclosure_metrics` 未接进商业化观察器
   （第 5 组）；③ANTHROPIC 约 140 条有效观测中 99 条无 concept（股价句属第 8 组、评测得分属第 6 组）。另 GOOG 不是 L1 任何命题的证人。
+- 撤回后强制重跑 run（15:28–15:41 北京时间）：9 个任务 succeeded，17 次请求、约 $0.037。新行业配置（07:41 UTC）
+  不含 position_caps；L2 量化权重恢复为 MSFT 15.9%、GOOG 5.5%、AMZN 3.6%；无截面成员只带判断、权重空。
+  今晚 21:00 主理人读取此版本。重设计计划（上限 + 层内强弱 + 调仓提示，另补 5.0 ANT 实体映射）待用户 review。

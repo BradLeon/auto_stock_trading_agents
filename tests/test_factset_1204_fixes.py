@@ -82,3 +82,25 @@ def test_reporting_coverage_takes_the_scorecard_quarter_not_the_growth_quarter()
     run = extract_index_text_semantic(_doc(title, contents), document_id="d", version_id="d@1", known_at=KNOWN)
     coverage = [(c.period.value, c.value) for c in run.candidates if c.metric_id == "earnings.reporting.coverage"]
     assert coverage == [("2026Q3", pytest.approx(0.99))]
+
+
+def test_the_macro_backdrop_reads_the_current_quarter_not_a_calendar_year():
+    # 2026-12-04: "2027" sorts above "2026Q4" as text, so the backdrop read CY27 growth 16.5% as the quarter's 29.5%.
+    from ats.data.products.earnings_insight import (
+        EarningsInsightObservation, EarningsInsightReport, EarningsInsightSnapshot, to_earnings_backdrop)
+
+    def obs(metric, period, value, basis="target_quarter"):
+        return EarningsInsightObservation(observation_id=f"{metric}:{period}", entity_id="SP500", metric_id=metric,
+                                          period=period, period_basis=basis, value=value, unit="ratio",
+                                          estimate_state="estimated", known_at=KNOWN)
+
+    index = {}
+    for item in (obs("earnings.eps.yoy_growth", "2026Q3", 0.334), obs("earnings.eps.yoy_growth", "2026Q4", 0.295),
+                 obs("earnings.eps.yoy_growth", "2026", 0.344, "calendar_year"),
+                 obs("earnings.eps.yoy_growth", "2027", 0.165, "calendar_year"),
+                 obs("earnings.reporting.coverage", "2026Q3", 0.99)):
+        index.setdefault(item.period, {})[item.metric_id] = item
+    snapshot = EarningsInsightSnapshot(report=EarningsInsightReport(report_date=date(2026, 12, 4)), index=index)
+    backdrop = to_earnings_backdrop(snapshot)
+    assert (backdrop.quarter, backdrop.growth_pct) == ("Q4 2026", pytest.approx(29.5))
+    assert backdrop.pct_reported == pytest.approx(99.0)

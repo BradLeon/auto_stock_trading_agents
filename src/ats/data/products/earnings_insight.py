@@ -728,8 +728,15 @@ def to_earnings_backdrop(snapshot: EarningsInsightSnapshot):
     flat = [item for metrics in snapshot.index.values() for item in metrics.values()]
 
     def pick(metric_id: str):
+        # The backdrop describes the report's current quarter. A report carries
+        # calendar-year rows ("2026", "2027") next to quarters, and "2027" sorts
+        # above "2026Q4" as text, so the 2026-12-04 backdrop read CY27 growth
+        # (16.5%) as the quarter's (29.5%). Quarters win; annual rows remain a
+        # fallback only for metrics the report prints for a year alone.
         choices = [item for item in flat if item.metric_id == metric_id]
-        return max(choices, key=lambda item: (item.known_at, item.period), default=None)
+        return max(choices, key=lambda item: (
+            bool(re.fullmatch(r"\d{4}Q[1-4]", item.period or "")), item.known_at, item.period),
+            default=None)
 
     def value(metric_id: str, *, percent: bool = False):
         item = pick(metric_id)

@@ -143,3 +143,9 @@
   Q2 48% 后回升）、毛利代理 86%（expanding，缺 2026Q1/Q2 单季）。
 - 定向测试：新增 `tests/test_l1_lab_readings.py` 8 项；名称、投影、调仓提示、观察器、来源、层映射共 82 项通过；
   层评审 3 项、行业配置 input_refs 1 项、ai_hardware 配置血缘 1 项为既有失败。
+- 生产重跑（12-08 18:01–18:14 北京时间，用户批准）：三源采集 +1/+13/+5；强制 sector-review 9 个任务成功，21 次请求
+  （层分析师 8、结构 8、判读 4、轮动 1，已记录费用约 $0.037）。L1 expanding 0.60；④ resolved：ANTHROPIC strong
+  （corroborated）、OPENAI neutral、GOOG weak（均 self_reported）；⑤ mixed（毛利代理支持、GPU 租价反驳）；
+  行业配置 L1 超配 15%，名称 ANT 第 1/2、GOOG 第 2/2（basis 证据读数）。报告：Obsidian `L1层分析-基座模型-2026-12-08.md`。
+- 发现：层分析师摘要误写"Anthropic 未上市、仅 GOOG 可交易"（截面块只给 ANTHROPIC 实体名）；名称理由截 200 字
+  使 ANT 丢失对照段；覆盖率"3/2 members read"把非成员算入。待修。

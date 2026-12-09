@@ -44,6 +44,14 @@ class Windows:
 
 
 @dataclass
+class PriceCuts:
+    cuts: list[dict] = field(default_factory=list)     # {"date", "model", "before", "after", "kind"}，按日期升序
+    covered: bool = True
+    reason: str = ""
+    lines: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Release:
     lab_id: str
     model_id: str
@@ -58,6 +66,7 @@ class ThesisInputs(Protocol):
     def rival_lead_days(self, benchmarks: list[str]) -> tuple[int | None, list[str]]: ...
     def evidence(self, indicator: str) -> list[str]: ...
     def flagship_releases(self) -> list[Release]: ...
+    def flagship_price_cuts(self) -> PriceCuts: ...   # Anthropic 通用旗舰的降价（OpenRouter 标价 + 发布登记）
     def earnings_stored(self) -> list[str]: ...       # 已入库的季报 / 年报的入库日期（ISO 日期）
     def lockups(self) -> list[dict]: ...              # risk.yaml event_windows.<SYM>.lockups
 
@@ -121,6 +130,7 @@ class _Reader:
         self.inputs = inputs
         self._series: dict[str, SeriesReading] = {}
         self.sources: list[str] = []
+        self.since = ""                                  # 只取该期及以后的读数（降价后基期）
 
     def series(self, name: str) -> SeriesReading:
         if name not in self._series:
@@ -129,6 +139,9 @@ class _Reader:
         for source in reading.sources:
             if source not in self.sources:
                 self.sources.append(source)
+        if self.since:
+            return SeriesReading({p: v for p, v in reading.values.items() if p >= self.since}, reading.sources,
+                                 reading.reason, reading.short)
         return reading
 
 
@@ -188,21 +201,50 @@ def evaluate_indicator(indicator: cfg.Indicator, question: str, reader: _Reader,
         evidence = reader.inputs.evidence(indicator.key)
         return IndicatorResult(indicator.key, indicator.doc_ref, question, indicator.label, indicator.criterion,
                                EVIDENCE, EVIDENCE, "由模型判读，代码只列证据", [], evidence, False, background)
-    check, proxied = evaluate_condition(indicator.deteriorate, reader), False
-    if check.verdict in shapes.UNKNOWN and indicator.fallback is not None:
-        primary = check
-        check = evaluate_condition(indicator.fallback, reader)
-        proxied = True
-        check.basis = (f"【代理】主口径{primary.verdict}（{primary.basis}），改用"
-                       f"{indicator.fallback_note or '备用口径'}：{check.basis}")
-    if check.verdict == BAD and indicator.precondition:
-        check = Check(SHORT, f"数值条件命中，但前提“{indicator.precondition}”代码看不到，待确认：{check.basis}",
-                      check.used)
+    cut_note = ""
+    if indicator.after_flagship_price_cut:
+        found = reader.inputs.flagship_price_cuts()
+        detail = "；".join(found.lines)
+        if not found.covered:
+            return _plain(indicator, question, background, NONE, f"旗舰标价取不到：{found.reason}", reader)
+        if not found.cuts:
+            return _plain(indicator, question, background, OK, "采集期内 Anthropic 旗舰没有降价，本条不适用"
+                          + (f"（{detail}）" if detail else ""), reader)
+        cut = found.cuts[-1]
+        reader.since = quarter_end_before(cut["date"])
+        cut_note = (f"降价：{cut['date']} {cut['model']} 标价 {cut['before']:g} → {cut['after']:g}"
+                    f"（{cut['kind']}），以 {reader.since} 为基期；")
+    try:
+        check, proxied = evaluate_condition(indicator.deteriorate, reader), False
+        if check.verdict in shapes.UNKNOWN and indicator.fallback is not None:
+            primary, backup = check, evaluate_condition(indicator.fallback, reader)
+            if not (backup.verdict == NONE and primary.verdict == SHORT):     # 代理也无读数时保留主口径
+                check, proxied = backup, True
+                check.basis = (f"【代理】主口径{primary.verdict}（{primary.basis}），改用"
+                               f"{indicator.fallback_note or '备用口径'}：{check.basis}")
+    finally:
+        reader.since = ""
+    check.basis = cut_note + check.basis
     shown = check.verdict
     if check.verdict == BAD:
         shown = check.hit_label or indicator.hit_label
     return IndicatorResult(indicator.key, indicator.doc_ref, question, indicator.label, indicator.criterion,
                            check.verdict, shown, check.basis, check.used, list(reader.sources), proxied, background)
+
+
+def _plain(indicator: cfg.Indicator, question: str, background: bool, verdict: str, basis: str,
+           reader: _Reader) -> IndicatorResult:
+    return IndicatorResult(indicator.key, indicator.doc_ref, question, indicator.label, indicator.criterion,
+                           verdict, verdict, basis, [], list(reader.sources), False, background)
+
+
+def quarter_end_before(day: str) -> str:
+    """The last quarter end strictly before `day` (the baseline quarter of a price cut)."""
+    moment = date.fromisoformat(day)
+    month = ((moment.month - 1) // 3) * 3
+    if month == 0:
+        return date(moment.year - 1, 12, 31).isoformat()
+    return (date(moment.year, month + 1, 1) - timedelta(days=1)).isoformat()
 
 
 # --------------------------------------------------------------------------- #

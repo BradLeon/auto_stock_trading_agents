@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from .engine import Release, SeriesReading, Standing, Windows
+from .engine import PriceCuts, Release, SeriesReading, Standing, Windows
 from .shapes import first_match, quarter_before
 
 LAB = "ANTHROPIC"
@@ -473,6 +473,48 @@ class ProductionInputs:
         return [Release(r.lab_id, r.model_id, r.display_name, str(r.release_date))
                 for r in self.registry.confirmed(as_of=self.as_of)
                 if r.tier == "general_flagship" and r.lab_id in labs]
+
+    def flagship_price_cuts(self, input_share: float = 0.99) -> PriceCuts:
+        """Anthropic general-flagship price cuts from OpenRouter list prices and the release registry.
+
+        A cut is (a) a new flagship listed below its predecessor, dated at the new release; or (b) the same flagship's
+        list price lowered during collection and still lower at the latest collection (a promotion that ended does
+        not count), dated at the first day of the lower price.  Prices are blended like the flagship price index
+        (input 0.99, output 0.01), standard listing only (no `:batch` or other variants).  An old model's price is
+        its price today: this assumes Anthropic did not reprice a model after launch.
+        """
+        packet = self.products.openrouter_model_price_series(author="anthropic", as_of=self.as_of)
+        rows = [r for r in packet.get("rows") or [] if ":" not in r["model_id"]]
+        if not rows:
+            return PriceCuts([], False, "OpenRouter 标价还没有任何读数")
+        releases = self._own_releases()
+        daily: dict[str, dict[str, float]] = {}
+        for release in releases:
+            for row in rows:
+                if self._release_of(LAB, (row["model_id"].split("/")[-1],)) == release:
+                    price = input_share * row["input_price"] + (1 - input_share) * row["output_price"]
+                    daily.setdefault(release.model_id, {})[row["period"]] = price
+        cuts, lines = [], []
+        previous = None
+        for release in releases:
+            prices = daily.get(release.model_id)
+            if not prices:
+                lines.append(f"{release.display_name}：OpenRouter 标价里没有对上")
+                continue
+            days = sorted(prices)
+            launch, latest = prices[days[0]], prices[days[-1]]
+            lines.append(f"{release.display_name}（{release.release_date}）{latest:g}")
+            if previous is not None and launch < previous[1]:
+                cuts.append({"date": str(release.release_date), "model": release.display_name, "before": previous[1],
+                             "after": launch, "kind": f"新一代标价低于 {previous[0]}"})
+            if latest < launch:
+                first_low = next(d for d in days if all(prices[x] <= latest for x in days if x >= d))
+                cuts.append({"date": first_low, "model": release.display_name, "before": launch, "after": latest,
+                             "kind": "同一旗舰标价下调"})
+            previous = (release.display_name, latest)
+        cuts.sort(key=lambda c: c["date"])
+        lines.append(f"标价自 {packet.get('price_history_start') or '尚未'} 采集；老型号用今天的标价，假设上市后未改价")
+        return PriceCuts(cuts, True, "", lines)
 
     def earnings_stored(self) -> list[str]:
         """Days the company's periodic reports (10-Q / 10-K) were stored, from their disclosure observations."""

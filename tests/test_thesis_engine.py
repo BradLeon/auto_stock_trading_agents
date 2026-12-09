@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from ats.agents.thesis import engine, shapes
-from ats.agents.thesis.engine import Release, SeriesReading, Standing, Windows
+from ats.agents.thesis.engine import PriceCuts, Release, SeriesReading, Standing, Windows
 from ats.agents.thesis.shapes import BAD, NONE, OK, SHORT
 from ats.config import load_thesis_config
 
@@ -22,7 +22,7 @@ def q(*values: float) -> dict[str, float]:
 
 class FakeInputs:
     def __init__(self, series=None, standing=None, windows=None, lead=None, releases=None, earnings=None,
-                 lockups=None):
+                 lockups=None, cuts=None):
         self._series = series or {}
         self._standing = standing or {}
         self._windows = windows
@@ -30,6 +30,7 @@ class FakeInputs:
         self._releases = releases or []
         self._earnings = earnings or []
         self._lockups = lockups or []
+        self._cuts = PriceCuts([]) if cuts is None else cuts
         self.asked: list[str] = []
 
     def series(self, name):
@@ -54,6 +55,9 @@ class FakeInputs:
 
     def earnings_stored(self):
         return self._earnings
+
+    def flagship_price_cuts(self):
+        return self._cuts
 
     def lockups(self):
         return self._lockups
@@ -157,10 +161,34 @@ def test_fallback_is_used_while_the_primary_is_uncovered_or_short(config):
     assert not found.proxied and found.verdict != BAD
 
 
-def test_precondition_holds_a_hit_back_as_short(config):
-    inputs = FakeInputs(series={"inference_gross_margin_proxy": q(80, 75, 70)})
-    found = indicator(result_of(config, inputs), "推理毛利")
-    assert found.verdict == SHORT and "降价" in found.basis
+CUT = PriceCuts([{"date": "2026-11-09", "model": "Fable 5.2", "before": 10.4, "after": 8.32,
+                  "kind": "新一代标价低于 Fable 5.1"}])
+MARGIN = {"2026-06-30": 90, "2026-09-30": 85, "2026-12-31": 80, "2027-03-31": 75}
+
+
+def test_margin_falls_counted_only_after_the_price_cut(config):
+    found = indicator(result_of(config, FakeInputs(series={"inference_gross_margin": MARGIN}, cuts=CUT)), "推理毛利")
+    assert found.verdict == BAD and "以 2026-09-30 为基期" in found.basis
+    assert [p for p, _ in found.used] == ["2026-09-30", "2026-12-31", "2027-03-31"]
+    early = {k: v for k, v in MARGIN.items() if k <= "2026-12-31"}        # 降价前的下降不算
+    found = indicator(result_of(config, FakeInputs(series={"inference_gross_margin": early}, cuts=CUT)), "推理毛利")
+    assert found.verdict == SHORT
+
+
+def test_no_price_cut_means_the_margin_rule_does_not_apply(config):
+    found = indicator(result_of(config, FakeInputs(series={"inference_gross_margin": MARGIN})), "推理毛利")
+    assert found.verdict == OK and "没有降价" in found.basis
+
+
+def test_missing_list_prices_leave_the_margin_uncovered(config):
+    inputs = FakeInputs(series={"inference_gross_margin": MARGIN}, cuts=PriceCuts([], False, "没有读数"))
+    assert indicator(result_of(config, inputs), "推理毛利").verdict == NONE
+
+
+def test_quarter_end_before_a_cut():
+    assert engine.quarter_end_before("2026-11-09") == "2026-09-30"
+    assert engine.quarter_end_before("2026-09-30") == "2026-06-30"
+    assert engine.quarter_end_before("2027-02-01") == "2026-12-31"
 
 
 def test_judged_indicators_only_list_evidence(config):
@@ -283,18 +311,12 @@ def test_exit_and_reduce_rules_hit_and_miss(config, rule_id, hit, miss):
     assert rule(result_of(config, FakeInputs(**miss)), rule_id).outcome == engine.FAILS
 
 
-def test_e3_waits_for_the_price_cut_precondition(config):
-    falling = _base(inference_gross_margin=q(80, 75, 70), openrouter_token_share_weekly=FALL)
-    assert rule(result_of(config, FakeInputs(series=falling)), "E3").outcome == engine.UNDECIDED
-    indicators = config.indicators()
-    confirmed = config.model_copy(deep=True)
-    for question in confirmed.questions:
-        question.indicators[:] = [i if i.key != "推理毛利" else i.model_copy(update={"precondition": ""})
-                                  for i in question.indicators]
-    assert indicators["推理毛利"].precondition == "降价"
-    assert rule(result_of(confirmed, FakeInputs(series=falling)), "E3").outcome == engine.HOLDS
-    rising = _base(inference_gross_margin=q(70, 75, 80), openrouter_token_share_weekly=FALL)
-    assert rule(result_of(confirmed, FakeInputs(series=rising)), "E3").outcome == engine.FAILS
+def test_e3_hits_after_a_price_cut_and_misses_without_a_fall(config):
+    falling = _base(inference_gross_margin=MARGIN, openrouter_token_share_weekly=FALL)
+    assert rule(result_of(config, FakeInputs(series=falling, cuts=CUT)), "E3").outcome == engine.HOLDS
+    rising = _base(inference_gross_margin={"2026-09-30": 80, "2026-12-31": 82, "2027-03-31": 85},
+                   openrouter_token_share_weekly=FALL)
+    assert rule(result_of(config, FakeInputs(series=rising, cuts=CUT)), "E3").outcome == engine.FAILS
 
 
 def test_add_rules_hit_and_miss(config):

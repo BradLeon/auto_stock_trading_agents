@@ -182,8 +182,10 @@ class Indicator(_Closed):
         description="主条件为未覆盖或历史不足时改用的条件（例如公司未拆分披露前的代理口径、花费份额攒够周数前的 token 份额）")
     fallback_note: str = ""
     judged: bool = Field(default=False, description="没有数值形状，交给模型判读、只列证据")
-    precondition: str = Field(
-        default="", description="命中还需要的前提（例：2b.b 的“降价”）；代码看不到它，命中时判为历史不足并写明待确认")
+    after_flagship_price_cut: bool = Field(
+        default=False,
+        description="只看最近一次旗舰降价之后的读数（2b.b“降价后”）：以降价前最后一个季末为基期；"
+                    "采集期内没有降价时记正常，标价取不到时记未覆盖。降价由 OpenRouter 标价与发布登记判断")
     hit_label: str = Field(default="恶化", description="条件命中时的默认叫法；某一部分单独命中时可由该部分的 hit_label 覆盖")
     note: str = ""
 

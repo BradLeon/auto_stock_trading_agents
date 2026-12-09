@@ -154,10 +154,12 @@ questions:
         criterion: 降价后推理毛利连续两季下降
         frequency: quarterly
         deteriorate: {kind: consecutive_fall, series: inference_gross_margin, periods: 2}
-        # 签字 13.5：公司披露推理毛利率前用代理；"降价"前提代码看不到，由模型判读标注
+        # 签字 13.5：公司披露推理毛利率前用代理。
+        # "降价后"（用户 2026-12-09）：由 OpenRouter 标价与发布登记判断 Anthropic 旗舰降价——新一代旗舰发布标价低于上一代，
+        # 或同一旗舰标价下调且到最新采集仍是低价；以降价前最后一个季末为基期，之后连续两季下降才算。
         fallback: {kind: consecutive_fall, series: inference_gross_margin_proxy, periods: 2}
         fallback_note: 代理 = 1 − 营业成本 ÷ 收入（不是公司披露的推理毛利）
-        precondition: 降价
+        after_flagship_price_cut: true
       - key: 行业 token 价格
         doc_ref: 2b.c
         label: 行业旗舰模型 token 价格

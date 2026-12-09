@@ -152,3 +152,58 @@
 - 已修（用户 12-08 决定只修不重跑，下次周度复核生效）：截面证据块把 ANTHROPIC 标为"即本层成员 ANT，已上市可交易"、
   OPENAI 标为"未上市，只作比较"；名称理由把对照放在前面；覆盖率只数成员。定向测试通过；
   test_layer_risk_and_events 1 项因 event-impact-routing 归档后缺 pending 文件失败，为既有问题。
+
+## 8. 文章观测过滤（12-09）
+
+- 8.1 规则 `price_move_only/v1`（`data/stores/unstructured/price_moves.py`）：句中有股价/市值变动（股票词＋涨跌动词、
+  市值、历史高低、盘前盘后、收盘价；"某某涨 N%"这种无主语写法只对 market/media 类型且未归维度的行生效），且去掉
+  "股价/目标价/国债收益率"等短语后不含经营事实词（收入、订单、客户、发布、合同、监管、产能、指引、利润、费用、
+  环比同比、产品价格、晶圆/DRAM/GPU、回购、并购报价、公告等）时排除。写入时不入库、记入新表
+  `data_evidence_exclusions`；读取时 `observations` / `unmapped_observations` 过滤存量（`include_excluded=True`
+  可看全部），`observations_by_id` 按引用原样返回。未改抽取 skill。测试 `tests/test_price_move_exclusion.py`
+  20 项（排除 6 例、保留 8 例、写入与读取各 1）；证据库、归纳、来源、投影相关 60 项通过；层评审 3 项为既有失败。
+- 8.2 生产库只读统计（12-09，`var/data.sqlite`，未作废观测 12,896 条）：会排除 1,336 条（10.4%）；类型 market 1,314、
+  media 14、reported_actual 6、research 2；说话人 DOWJONES 1,332；涉及 212 个实体，前列 DOWJONES 192、NVDA 116、
+  SPCX 38、MU 35、TSLA 31、SNDK 31、S&P 500 31；L1 相关 ANTHROPIC 19/141、GOOG 5/365、OPENAI 0/95。
+  **被排除行中已归入命题维度（concept 非空）的为 0**，所以现有命题结论不变；变化在按实体的观测计数与归纳池。
+- 调规则时剔除的误判（保留）：DRAM/NAND 现货价涨跌、GPU 租价、"opex 环比 +9%"、"pipeline +60%"、"BOM 中内存占比升到 34%"、
+  18A 良率、市场份额下降、并购溢价、因公告而涨跌的股价句。仍会排除的边界：静态市值描述（"市值约 1.8 万亿美元"）、
+  基金持股市值、分析师目标价较现价的涨幅——均无经营事实，按规则排除。
+- 随机抽样 20 条（种子 20261209），待用户抽查：
+
+| # | 实体 | 类型 | 证据原文 |
+|---|---|---|---|
+| 1 | ASML | market | ASML stock fell 4.7% to 1,780.34 last week. |
+| 2 | CRWV | market | CoreWeave shares dropped 5.1% on Monday. |
+| 3 | TSM | market | Nvidia partners TSMC and Foxconn rose nearly 10% each. |
+| 4 | AMZN | market | Amazon.com Inc.'s shares are up $9.24 (3.8%) |
+| 5 | MU | market | Micron stock has lost more than 30% since its red-hot run to a record high of $1,255 in June |
+| 6 | ASE TECHNOLOGY | market | ASE Technology sliding 5.2% |
+| 7 | PALO ALTO NETWORKS | market | Palo Alto Networks gained 3% |
+| 8 | COHR | market | Astera Labs was dropping 10%, Coherent fell 4.4% and Applied Optoelectronics was down 5.1%. |
+| 9 | NVDA | market | Nvidia shares were up 0.2% at $224.94 in early trading Friday. |
+| 10 | MICROSOFT | market | Palantir slid 1.3% and Microsoft dipped 0.7% in the premarket. |
+| 11 | CRWV | market | CoreWeave stock fell more than 6% to 50.33. |
+| 12 | NIKKEI STOCK AVERAGE | market | Japan's Nikkei Stock Average also dropped 6% and is now officially in a bear market |
+| 13 | ORCL | market | CoreWeave and Oracle gained 10% and 3.7%, respectively |
+| 14 | DOWJONES | market | S&P 500 futures declined 0.3%. |
+| 15 | ENERGY SELECT SPDR ETF | market | The Energy Select SPDR ETF declined 2.05% and the Health Care Select Sector SPDR Fund edged lower. |
+| 16 | S&P 500 | market | The S&P 500 index shed 2.7%. |
+| 17 | ARK GENOMICS ETF | market | ARK Genomics ETF popped 3.1%. |
+| 18 | ARK INNOVATION | market | ARK Innovation lost 9% and ARK Genomics crashed 10.2%. |
+| 19 | GERMAN BUND | market | The 10-year Treasury yield is up 0.6 basis points at 4.925%, while the 10-year Bund yield closed at 3.283%, according to Tradeweb. |
+| 20 | AMZN | market | Amazon stock advanced 0.6% |
+
+## 6.3 读数台账（12-09）
+
+- `l1_lab_readings.reading_ledger` 逐项列出 ②④⑤ 声明的 25 项读数：来源与口径各占一行、不跨来源合成；代理标"代理"；
+  未出观测的写原因（历史不足 / 未覆盖 / 缺输入），并声明这些不是持平。层配置 `reading_ledger: l1_lab_readings`
+  声明范围；块进 L1 层分析师上下文（截面命题之后）与层报告"三、截面明细"之后。5.1 的"点数不足时在报告中写明"由此实现。
+- 顺带修正：算力费用率的证据行原写"是代理，不是公司披露的毛利"，改为"由公司披露的算力费用与收入计算，不是毛利"
+  （下次周度复核时该行判读缓存会失效一次）。
+- 样例（生产库只读）：`l1-reading-ledger-sample.md`，25 项中 19 项出观测，待用户确认格式。
+- 发现与规格不一致、待用户决定：规格场景"毛利代理 2025Q3、2025Q4、2026Q3 三个单季，中间缺两季 → 连续期数不足，
+  不出方向观测"，而 12-08 上线的读数器沿用收入趋势规则（≥3 点、≥60 天，不要求连续），现在对毛利代理出了 expanding 观测，
+  ⑤ 的"支持"来自它。
+- 测试：`tests/test_l1_lab_readings.py` 新增 3 项（缺读原因、来源分开与代理标注、上下文含台账），共 13 项通过；
+  层评审、行业报告、配置相关 127 项通过，5 项为既有失败（层评审 3、行业配置 input_refs 1、层风险开关 1）。

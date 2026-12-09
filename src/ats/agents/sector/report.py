@@ -176,6 +176,13 @@ def render_layer(verdict, layer, cfg: SectorConfig, *, basket=None, assessments=
     lines += _section_conclusion(verdict, layer, cfg, basket, pead)
     lines += _section_claim_evidence(common, by_claim, verdict, source_stamps)
     lines += _section_cross_section(layer, basket, relative, by_claim, rows, source_stamps)
+    if getattr(layer, "reading_ledger", ""):
+        from ...data.sources.l1_lab_readings import ledger_block
+
+        block = ledger_block(layer.reading_ledger)
+        if block:
+            # Demoted one level: the ledger sits under the report's numbered sections, after the cross-section.
+            lines += ["", "#" + block, ""]
     lines += _section_name_rationale(verdict, pead)
     lines += _section_candidates(verdict)
     lines += ["", "---",

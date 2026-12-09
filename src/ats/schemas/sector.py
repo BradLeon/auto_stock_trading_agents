@@ -96,6 +96,9 @@ class SectorLayer(BaseModel):
     # (`kind: relative`) claim readings -- for a layer whose members have no comparable financials (L1, 12-08:
     # ANT has no filings yet, OpenAI is unlisted, GOOG's statements mix search, cloud, Android and TPU).
     name_ranking: Literal["financial", "evidence_readings"] = "financial"
+    # Registered reading ledger rendered into this layer's analyst context and report: every reading the claims
+    # declare, with source, status and -- for the ones that produced no observation -- why (l1-model-layer 6.3).
+    reading_ledger: Literal["", "l1_lab_readings"] = ""
     # subgroup -> curated KB note path (repo-relative or absolute) for the structure
     # analyst (v2 qualitative overlay). e.g. {光互联: config/knowledge/光互联.md}
     structure_notes: dict[str, str] = Field(default_factory=dict)

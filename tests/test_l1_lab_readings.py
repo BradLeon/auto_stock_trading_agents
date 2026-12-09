@@ -146,3 +146,82 @@ def test_the_peer_comparison_survives_the_rationale_cap():
     out = allocation_extras(review, {"L1_app": 0.15}, {}, members={"L1_app": ["GOOG", "ANT"]},
                             rankings={"L1_app": "evidence_readings"})
     assert _names(out)["ANT"]["rationale"].startswith("对照 OPENAI 中性")
+
+
+# --- reading ledger (6.3) ---------------------------------------------------- #
+def _ledger(monkeypatch, *, quarters=2, competition=(), economics=()):
+    import ats.data.products.gpu_rental_price as gpu
+    import ats.data.products.openrouter_rankings as orr
+    import ats.data.products.ramp_ai_index as ramp
+
+    rows = [{"period": f"2026-0{3 * i + 3}-30", "value": 1e9 * (i + 1), "derived": ""} for i in range(quarters)]
+    monkeypatch.setattr(L, "_revenue_series", lambda products: (rows, {"status": "insufficient_history",
+                                                                       "reason": "comparable_point_count=2 < 3"}))
+    monkeypatch.setattr(L, "lab_competition_points", lambda products: list(competition))
+    monkeypatch.setattr(L, "unit_economics_points", lambda products: list(economics))
+    monkeypatch.setattr(L, "_disclosure_rows", lambda products: [
+        {"metric": "rpo.total", "period": "2026-09-30"}, {"metric": "commitments.total", "period": "2026-09-30"}])
+    monkeypatch.setattr(ramp, "ramp_token_spend_share_series", lambda products: {
+        "status": "ok", "rows": [{"maker": "Anthropic"}, {"maker": "OpenAI"}, {"maker": "Google"}]})
+    monkeypatch.setattr(ramp, "ramp_paid_adoption_snapshot", lambda products, scope: {
+        "status": "ok", "rows": [{"entity_id": "RAMP_VENDOR:ANTHROPIC"}, {"entity_id": "RAMP_VENDOR:OPENAI"}]})
+    monkeypatch.setattr(orr, "openrouter_author_share_series", lambda products: {"status": "ok",
+                                                                                 "complete_periods": ["w"] * 5})
+    monkeypatch.setattr(orr, "openrouter_estimated_spend_share_series", lambda products, author: {
+        "weeks": [], "price_history_start": "2026-11-27"})
+    monkeypatch.setattr(orr, "openrouter_model_price_series", lambda products, author: {
+        "price_history_start": "2026-11-27"})
+    monkeypatch.setattr(gpu, "rental_price", lambda products: {"series": [
+        {"gpu_model": "nvidia-h100", "trend": {"status": "thin_sample"}}]})
+    return {(r["item"]): r for r in L.reading_ledger("P")}
+
+
+def test_ledger_says_why_a_reading_produced_no_observation(monkeypatch):
+    ledger = _ledger(monkeypatch)
+
+    revenue = ledger["Anthropic 季度收入"]
+    assert revenue["status"] == L.THIN and "2 个可比季度" in revenue["reading"]      # 5.1: points too few, said so
+    assert ledger["Google 企业付费采用率"]["status"] == L.UNCOVERED                  # no vendor row: not zero
+    assert ledger["Anthropic 企业付费采用率"]["status"] == L.THIN
+    assert ledger["Google 收入方向"]["status"] == L.UNCOVERED
+    assert ledger["nvidia-h100 租价"]["status"] == L.THIN
+    assert ledger["nvidia-b200 租价"]["status"] == L.UNCOVERED
+    assert "需满 60 天" in ledger["旗舰模型标价"]["reading"]
+    assert ledger["承诺覆盖（RPO ÷ 承诺付款）"]["status"] == L.THIN
+    assert ledger["单位能力成本"]["status"] == L.UNCOVERED
+    assert not any(r["status"] == L.OBSERVED for r in ledger.values())
+
+
+def test_ledger_keeps_sources_apart_and_names_proxies(monkeypatch):
+    from ats.schemas.chain import SeriesPoint
+
+    margin = SeriesPoint(period="2026-09-30", series="gross_margin_proxy", value=85.7, unit="percent",
+                         entity="ANTHROPIC", source_entity="ANTHROPIC", stance="incumbent",
+                         observation_type="reported_actual", concept="lab_margin_proxy", direction="up",
+                         evidence_span="毛利代理 85.7%")
+    openai = SeriesPoint(period="2026-09", series="revenue_direction_openai", value=50, unit="USD bn",
+                         entity="OPENAI", source_entity="SACRA", stance="regulator", observation_type="media",
+                         concept="revenue_growth_direction", direction="up", evidence_span="OpenAI 50")
+    ledger = _ledger(monkeypatch, competition=[openai], economics=[margin])
+
+    assert ledger["Anthropic 毛利代理"]["status"] == L.OBSERVED
+    assert ledger["Anthropic 毛利代理"]["source"].startswith("代理")
+    assert ledger["OpenAI 收入方向"]["source"].startswith("第三方估算")
+    assert ledger["Anthropic 收入方向"]["source"].startswith("公司披露")
+
+    block = L.render_reading_ledger(list(ledger.values()))
+    assert "不是持平" in block and block.count("\n| ") == len(ledger) + 1
+
+
+def test_the_l1_analyst_context_carries_the_ledger(monkeypatch):
+    from ats.agents.layer import layer_review
+    from ats.agents.sector import assemble
+    from ats.config import load_sector_config as load_sector
+
+    layer = next(l for l in load_sector("ai_hardware").layers if l.key == "L1_app")
+    assert layer.reading_ledger == "l1_lab_readings"
+    monkeypatch.setattr(L, "ledger_block", lambda name, products=None: "## L1 读数台账 stub")
+    monkeypatch.setattr(assemble, "layer_evidence_blocks", lambda cfg, layer, assessments: ("", ""))
+    monkeypatch.setattr("ats.data.products.sector_inputs.fetch_named", lambda notes: {})
+    context = layer_review.build_context(load_sector("ai_hardware"), layer)
+    assert "## L1 读数台账 stub" in context

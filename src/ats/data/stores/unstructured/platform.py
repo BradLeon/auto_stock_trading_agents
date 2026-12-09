@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ....config import ledger_entity
+from .price_moves import exclusion_reason
 
 
 class PlatformUnstructuredRepository:
@@ -67,6 +68,10 @@ class PlatformUnstructuredRepository:
         CREATE INDEX IF NOT EXISTS idx_data_evidence_obs_entity ON data_evidence_observations(entity,metric);
         CREATE INDEX IF NOT EXISTS idx_data_evidence_obs_at ON data_evidence_observations(observed_at);
         CREATE TABLE IF NOT EXISTS data_evidence_failures (document_id TEXT,entity TEXT,reason TEXT,at TEXT,PRIMARY KEY(document_id,entity));
+        -- Observations refused at write time by a deterministic rule (e.g. a sentence
+        -- that only reports a share-price move). Kept so "excluded" is auditable and
+        -- distinct from "never extracted".
+        CREATE TABLE IF NOT EXISTS data_evidence_exclusions (observation_id TEXT PRIMARY KEY,document_id TEXT,entity TEXT,source_entity TEXT,metric TEXT,observation_type TEXT,evidence_span TEXT,reason TEXT,at TEXT);
         CREATE TABLE IF NOT EXISTS data_task_projections (projection_id TEXT PRIMARY KEY,profile TEXT,profile_version TEXT,input_kind TEXT,input_ref TEXT,target_type TEXT,target_id TEXT,payload TEXT,created_at TEXT,expires_at TEXT);
         CREATE INDEX IF NOT EXISTS idx_data_task_projection ON data_task_projections(profile,target_type,target_id,created_at);
         CREATE TABLE IF NOT EXISTS data_measurement_series (series_id TEXT PRIMARY KEY,source_id TEXT,series TEXT,label TEXT,entity TEXT,unit TEXT,cadence TEXT,updated_at TEXT,UNIQUE(source_id,series));
@@ -81,9 +86,21 @@ class PlatformUnstructuredRepository:
     def _rows(self, sql: str, args: list) -> list[dict]:
         return [dict(row) for row in self.conn.execute(sql, args).fetchall()]
 
+    @staticmethod
+    def _countable(rows: list[dict], limit: int, include_excluded: bool) -> list[dict]:
+        """Drop rows a deterministic rule says are not evidence (stored before the rule).
+
+        Read-side twin of the write-side refusal, so legacy rows stop counting without
+        rewriting the table or re-extracting the article.
+        """
+        if include_excluded:
+            return rows[:limit]
+        return [row for row in rows if not exclusion_reason(row)][:limit]
+
     def observations(self, *, entity: str | None = None, metric: str | None = None,
                      since: datetime | None = None, limit: int = 500,
-                     include_superseded: bool = False) -> list[dict]:
+                     include_superseded: bool = False,
+                     include_excluded: bool = False) -> list[dict]:
         sql, args = "SELECT * FROM data_evidence_observations WHERE 1=1", []
         if not include_superseded:
             sql += " AND superseded_at IS NULL"
@@ -93,7 +110,10 @@ class PlatformUnstructuredRepository:
             sql += " AND metric=?"; args.append(metric)
         if since:
             sql += " AND observed_at>=?"; args.append(since.isoformat())
-        return self._rows(sql + " ORDER BY observed_at DESC LIMIT ?", [*args, limit])
+        # Over-fetch so excluded rows do not shrink the caller's window.
+        fetch = limit if include_excluded else limit * 2
+        rows = self._rows(sql + " ORDER BY observed_at DESC LIMIT ?", [*args, fetch])
+        return self._countable(rows, limit, include_excluded)
 
     def observations_by_id(self, ids: list[str]) -> dict[str, dict]:
         """Return exactly the cited observations, keyed by their stable ids."""
@@ -434,10 +454,11 @@ class PlatformUnstructuredRepository:
         Raw material for induction; discovery-frozen rows are excluded — they already
         triggered a proposal and must not trigger another.
         """
-        return self._rows(
+        rows = self._rows(
             "SELECT * FROM data_evidence_observations "
             "WHERE (concept IS NULL OR concept = '') AND COALESCE(discovery_evidence,0)=0 "
-            "AND superseded_at IS NULL ORDER BY observed_at DESC LIMIT ?", [limit])
+            "AND superseded_at IS NULL ORDER BY observed_at DESC LIMIT ?", [limit * 2])
+        return self._countable(rows, limit, include_excluded=False)
 
     def processing_runs(self, document_id: str | None = None, *,
                         consumer: str | None = None,
@@ -595,7 +616,21 @@ class PlatformUnstructuredRepository:
         induction pass used this row to notice a proposition), so a plain
         INSERT OR REPLACE would clear it — and the material that discovered a claim
         would become eligible to confirm that same claim.
+
+        A row the deterministic evidence rules refuse (a sentence that only reports a
+        share-price move) is not stored as a fact; it is logged in
+        `data_evidence_exclusions` and False is returned.
         """
+        reason = exclusion_reason(obs)
+        if reason:
+            self._write(
+                "INSERT OR REPLACE INTO data_evidence_exclusions (observation_id,document_id,"
+                "entity,source_entity,metric,observation_type,evidence_span,reason,at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (obs.id, obs.document_id, obs.entity.upper(),
+                 (obs.source_entity or obs.entity).upper(), obs.metric, obs.observation_type,
+                 obs.evidence_span, reason, obs.observed_at.isoformat()))
+            return False
         existing = self.conn.execute(
             "SELECT discovery_evidence FROM data_evidence_observations WHERE id=?",
             (obs.id,)).fetchone()

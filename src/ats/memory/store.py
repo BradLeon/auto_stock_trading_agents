@@ -1887,10 +1887,11 @@ class TradingMemory:
 
     def observations(self, *, entity: str | None = None, metric: str | None = None,
                      since: datetime | None = None, limit: int = 500,
-                     include_superseded: bool = False) -> list[dict]:
+                     include_superseded: bool = False,
+                     include_excluded: bool = False) -> list[dict]:
         return self.data_store().observations(
             entity=entity, metric=metric, since=since, limit=limit,
-            include_superseded=include_superseded)
+            include_superseded=include_superseded, include_excluded=include_excluded)
 
     def facts(self, *, entity: str | None = None, document_id: str | None = None,
               since: datetime | None = None, include_superseded: bool = False,

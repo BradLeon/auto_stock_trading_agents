@@ -84,6 +84,10 @@ def build_context(cfg: SectorConfig, layer, *, basket=None, prior: LayerVerdict 
             "与「本层无命题」不同。状态判断取 steady、confidence ≤0.3，并说明是证据缺失。"))
         if relative_block:
             parts.append(relative_block)
+        if getattr(layer, "reading_ledger", ""):
+            from ...data.sources.l1_lab_readings import ledger_block
+
+            parts.append(ledger_block(layer.reading_ledger))
 
     notes = list(dict.fromkeys(layer.structure_notes.values()))
     if notes:

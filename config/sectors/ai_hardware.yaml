@@ -89,6 +89,8 @@ layers:
     # 2026-12-08（用户决定）：层内排名不用财务截面——ANT 刚上市还没财报，OpenAI 未上市，GOOG 的财务混合了搜索、云、
     # 安卓、TPU。改由截面命题 ④ ai_frontier_lab_relative_strength 的逐家读数排名（只排可持仓的 ANT、GOOG，OpenAI 作对照）。
     name_ranking: evidence_readings
+    # 读数台账：②④⑤ 每项读数的来源、状态与未出观测的原因，进层分析师上下文与层报告
+    reading_ledger: l1_lab_readings
     structure_notes:
       Token经济: config/knowledge/Token经济.md
       资本开支链: config/knowledge/资本开支链.md   # 跨层共同因子（见 docs/archive/KNOWLEDGE.md）

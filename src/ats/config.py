@@ -452,6 +452,26 @@ def load_pead_config(symbol: str):
     return PeadConfig.model_validate(merged)
 
 
+def thesis_symbols() -> list[str]:
+    """Symbols with a holding-thesis monitor config (`config/thesis/<SYM>.yaml`)."""
+    folder = _config_dir() / "thesis"
+    return sorted(p.stem.upper() for p in folder.glob("*.yaml")) if folder.is_dir() else []
+
+
+def load_thesis_config(symbol: str):
+    """config/thesis/<SYM>.yaml -> ThesisConfig (change `ant-thesis-monitor` 1.1).
+
+    Validation is strict: an unknown deterioration shape or series, or a rule naming a missing indicator, raises.
+    """
+    from .schemas.thesis import ThesisConfig
+
+    path = _config_dir() / "thesis" / f"{symbol.upper()}.yaml"
+    if not path.exists():
+        raise FileNotFoundError(f"没有持仓论点监测配置：{path}")
+    raw = _load_yaml(path)
+    return ThesisConfig.model_validate({**raw, "symbol": symbol.upper()})
+
+
 def _derive_signal_chain(symbol: str) -> list[dict]:
     """Fallback peer list when a ticker's YAML doesn't curate a `signal_chain`.
 

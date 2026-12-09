@@ -1,0 +1,337 @@
+# 持仓论点监测配置：ANT（change ant-thesis-monitor D2，任务 1.2）
+#
+# 本文件镜像用户的《ANT 投资观测体系与行动指南》（source_doc），只由用户修改；模型不得修改。
+# 阈值与口径以 ant-data-onboarding verification.md 13.2–13.8 的签字结果为准（2026-12-02/03），
+# 其中与文稿原文不同的地方逐条注明"签字"。文稿里 4a 已放弃（13.7 签字），对应的 7 张建议卡尚待在文稿中接受。
+#
+# deteriorate 只能用 src/ats/schemas/thesis.py 中封闭的数值形状；没有数值形状的指标写 judged: true，交给模型判读。
+# "未覆盖"与"历史不足"不是正常，不当作持平，也不能使规则成立（规格 agent/thesis-monitor）。
+
+version: 1
+source_doc: https://claude.ai/artifact/AMHBJmHvwmwXZXZJmXXp3r
+
+# 签字 13.4：闭源只比 OpenAI、Google，开源只比 DeepSeek、Kimi（Moonshot）；其余实验室不参与比较。
+competitor_labs: [OPENAI, GOOGLE, DEEPSEEK, MOONSHOT]
+
+questions:
+  - key: "1a"
+    label: 算力开支的可持续性：收入能覆盖成本端的刚性支出承诺吗
+    indicators:
+      - key: 1a.a
+        label: 推理 / 训练算力费用 ÷ 收入
+        criterion: 推理占比连续两季上升；或训练占比上升而收入增速没有同步加快
+        frequency: quarterly
+        deteriorate:
+          kind: any_of
+          parts:
+            - {kind: consecutive_rise, series: inference_compute_share, periods: 2, label: 推理占比连续两季上升}
+            - kind: all_of
+              label: 训练占比上升且收入增速未加快
+              parts:
+                - {kind: latest_rise, series: training_compute_share, label: 训练占比环比上升}
+                - {kind: growth_slowing, series: revenue, flat_counts: true, label: 收入增速未加快}
+        # 签字 13.2（2026-12-02）：招股书不拆推理与训练，拆分披露前用代理判定，披露后改用披露值。
+        fallback:
+          kind: any_of
+          parts:
+            - {kind: consecutive_rise, series: inference_compute_share_proxy, periods: 2, label: 推理代理连续两季上升}
+            - kind: all_of
+              label: 训练代理上升且收入增速未加快
+              parts:
+                - {kind: latest_rise, series: training_compute_share_proxy, label: 训练代理环比上升}
+                - {kind: growth_slowing, series: revenue, flat_counts: true, label: 收入增速未加快}
+        fallback_note: 代理：推理 = 营业成本 ÷ 收入；训练 =（算力与基础设施 − 营业成本）÷ 收入
+      - key: 1a.b
+        label: 未来 4 季承诺付款 ÷（当季收入 × 4）
+        criterion: 比值连续两季上升
+        frequency: quarterly
+        deteriorate: {kind: consecutive_rise, series: commitment_cover, periods: 2}
+        note: 分子取全口径 12 个月到期额；用户跟踪表的估算只作对照，不参与判定（签字 13.2）
+      - key: 1a.c
+        label: 边际承诺强度（承诺增量 ÷ 年化收入增量）
+        criterion: 持续高于历史水平
+        frequency: quarterly
+        # 签字 13.2："历史水平"= 此前各期中位数；只有一期时该期即基线；最近连续两期都高于它才算
+        deteriorate: {kind: above_history, series: marginal_commitment_intensity, periods: 2, minimum_history: 1}
+
+  - key: "1b"
+    label: 算力投入的合理性：是前瞻投资，而非过剩贬值
+    indicators:
+      - key: 1b.a
+        label: GPU 租赁挂牌价（按需，H100）
+        criterion: 连续 3 个月下跌
+        frequency: monthly
+        # 签字 13.3：只用 H100 判定（其余型号作旁证）；月值较上月降 ≥1% 才计一次下跌
+        deteriorate: {kind: consecutive_fall, series: gpu_rental_h100_monthly, periods: 3, step: month, minimum_move: 0.01}
+      - key: 1b.b
+        label: RPO 覆盖率（12 个月内确认的 RPO ÷ 未来 12 个月承诺付款）
+        criterion: 覆盖率连续两季下降
+        frequency: quarterly
+        deteriorate: {kind: consecutive_fall, series: rpo_coverage, periods: 2}
+
+  - key: "2a"
+    label: 模型能力的领先性能否保持，是否持续被客户选择
+    indicators:
+      - key: 2a.a
+        label: toB 智能体评测的第一名
+        criterion: 在多数评测上失去第一
+        frequency: on_release
+        # 签字 13.4：分母只算有时效性读数的评测；Terminal-Bench 4.1 替代 4.0；OSWorld 放弃采集
+        deteriorate:
+          kind: majority_lost_first
+          benchmarks: [SWE-bench Pro, Terminal-Bench 4.1, OSWorld 2.0, GDPval-AA]
+      - key: 2a.b
+        label: 第三方综合评测排名
+        criterion: 综合排名跌出第一
+        frequency: on_release
+        # 签字 13.4：任一有读数的综合指数不是第一即恶化；GDPx 无读数时按有读数的指数判
+        deteriorate:
+          kind: any_lost_first
+          benchmarks: [Artificial Analysis Intelligence Index, Epoch Capabilities Index, SemiAnalysis GDPx]
+      - key: 2a.c
+        label: 旗舰模型领先窗口（按性价比追平）
+        criterion: 窗口比上一代缩短
+        frequency: on_release
+        # 签字 13.4：按竞品发布日计；最新一代至今无人追平时按"至今天数"，已不短于上一代即正常
+        deteriorate:
+          kind: window_shorter_than_previous
+          benchmarks: [SWE-bench Pro, Terminal-Bench 4.1, OSWorld 2.0, GDPval-AA]
+      - key: 2a.d(1)
+        label: 年收入贡献 10 万美元以上客户数
+        criterion: 增速放缓（环比、半年、同比取能算出的最短口径）
+        frequency: quarterly
+        deteriorate: {kind: growth_slowing_by_span, series: customers_over_100k}
+      - key: 2a.d(2a)
+        label: Ramp 企业付费采用率（FRED RAMPAIANTHROPIC）
+        criterion: 份额持续下降（连续 3 个月）
+        frequency: monthly
+        deteriorate: {kind: consecutive_fall, series: ramp_adoption_monthly, periods: 3, step: month}
+      - key: 2a.d(2b)
+        label: Ramp token 支出份额（周）
+        criterion: 最近 4 周均值较前 4 周下降超过 1 个百分点
+        frequency: weekly
+        deteriorate: {kind: window_mean_drop, series: ramp_token_spend_share_weekly, weeks: 4, minimum_drop: 1.0}
+        note: 周度序列会被追溯修订，同一周取最新一版
+      - key: 2a.d(3a)
+        label: OpenRouter token 份额（周）
+        criterion: 最近 4 周均值较前 4 周下降超过 1 个百分点
+        frequency: weekly
+        deteriorate: {kind: window_mean_drop, series: openrouter_token_share_weekly, weeks: 4, minimum_drop: 1.0}
+      - key: 2a.d(3b)
+        label: OpenRouter 估算花费份额（周）
+        criterion: 最近 4 周均值较前 4 周下降超过 1 个百分点
+        frequency: weekly
+        deteriorate: {kind: window_mean_drop, series: openrouter_spend_share_weekly, weeks: 4, minimum_drop: 1.0}
+
+  - key: "2b"
+    label: 相比同行，是否具有定价权
+    indicators:
+      - key: 2b.a
+        label: 同等能力下每任务成本溢价
+        criterion: 溢价下降的同时份额也在下降
+        frequency: on_release
+        deteriorate:
+          kind: all_of
+          parts:
+            - {kind: latest_fall, series: cost_premium_monthly, step: month, label: 溢价环比下降}
+            - {kind: window_mean_drop, series: openrouter_token_share_weekly, weeks: 4, minimum_drop: 1.0, label: 份额下降}
+      - key: 2b.b
+        label: 推理毛利率
+        criterion: 降价后推理毛利连续两季下降
+        frequency: quarterly
+        deteriorate: {kind: consecutive_fall, series: inference_gross_margin, periods: 2}
+        # 签字 13.5：公司披露推理毛利率前用代理；"降价"前提代码看不到，由模型判读标注
+        fallback: {kind: consecutive_fall, series: inference_gross_margin_proxy, periods: 2}
+        fallback_note: 代理 = 1 − 营业成本 ÷ 收入（不是公司披露的推理毛利）
+      - key: 2b.c
+        label: 行业旗舰模型 token 价格
+        criterion: 通缩加速
+        frequency: monthly
+        # 签字 13.5：固定篮子 Anthropic、OpenAI、Google、DeepSeek、Kimi；各期都有价格的厂商才参与
+        deteriorate: {kind: deflation_accelerating, series: flagship_token_price_index}
+
+  - key: "3"
+    label: 收入增速与非编程变现
+    indicators:
+      - key: 3a
+        label: 本季新增年化收入；宣传口径与 GAAP 差距
+        criterion: 新增年化收入绝对值环比下降；或宣传口径与 GAAP 的差距持续扩大
+        frequency: quarterly
+        hit_label: 增长放缓      # 签字 13.6：命中时叫"增长放缓"，不叫恶化
+        deteriorate:
+          kind: any_of
+          parts:
+            - {kind: latest_fall, series: new_annualized_revenue, label: 新增年化收入环比下降}
+            - {kind: consecutive_rise, series: runrate_gaap_gap, periods: 2, label: 宣传与 GAAP 差距持续扩大}
+      - key: 3b
+        label: 非编程产品的单独披露
+        criterion: 一直不单独披露，或披露后增速低于整体
+        frequency: as_available
+        judged: true
+      - key: 3c
+        label: 收入结构与行业案例
+        criterion: 行业案例增长停滞
+        frequency: as_available
+        judged: true
+      - key: 3d
+        label: 非编程领域评测
+        criterion: 在这些评测上落后（多数有读数的评测上不是第一）
+        frequency: on_release
+        # 签字 13.6：AA 金融与会计、法律指数能采集就纳入；GDPx、Harvey LAB-AA、APEX-Agents-AA 现无读数
+        deteriorate:
+          kind: majority_lost_first
+          benchmarks: [SemiAnalysis GDPx 金融与法律, Harvey LAB-AA, APEX-Agents-AA, AA 金融与会计指数, AA 法律指数]
+
+  - key: "4"
+    label: 从卖 token 到嵌入工作流，建立长期留存客户的能力
+    # 4a（竞品发布后份额回撤）已放弃（13.7 签字，2026-12-03），份额读数改取 2a.d。
+    indicators:
+      - key: 4b
+        label: 云市场渠道收入绝对额
+        criterion: 云渠道收入绝对额下降（取能比较的最短口径）
+        frequency: quarterly
+        deteriorate: {kind: fall_by_span, series: cloud_channel_revenue}
+      - key: 4c
+        label: 自有生态：带状态的嵌入
+        criterion: 核心合作方改用竞品作为默认模型
+        frequency: as_available
+        judged: true
+      - key: 4d
+        label: 净收入留存（NRR）与总收入留存（GRR）
+        criterion: 单季降幅扩大；或 GRR 下降
+        frequency: quarterly
+        deteriorate:
+          kind: any_of
+          parts:
+            - {kind: drop_widening, series: net_revenue_retention, label: NRR 单季降幅扩大}
+            - {kind: latest_fall, series: gross_revenue_retention, label: GRR 下降}
+
+rules:
+  # 退出：任一条件成立即清仓
+  exit:
+    - id: E1
+      label: 竞品在 toB 智能体评测上按性价比领先超过 90 天，且同期 Ramp 或 OpenRouter 份额持续下降
+      when:
+        kind: all_of
+        parts:
+          - kind: rival_lead_over_days
+            days: 90
+            benchmarks: [SWE-bench Pro, Terminal-Bench 4.1, OSWorld 2.0, GDPval-AA]
+          - kind: any_of
+            parts:
+              - {indicator: 2a.d(2a), state: deteriorated}
+              - {indicator: 2a.d(2b), state: deteriorated}
+              - {indicator: 2a.d(3a), state: deteriorated}
+              - {indicator: 2a.d(3b), state: deteriorated}
+    - id: E2
+      label: 边际承诺强度连续两季高于历史水平，同时新增年化收入绝对值连续两季下降
+      when:
+        kind: all_of
+        parts:
+          - {indicator: 1a.c, state: deteriorated}
+          - kind: series_shape
+            shape: {kind: consecutive_fall, series: new_annualized_revenue, periods: 2}
+    - id: E3
+      label: 降价后推理毛利连续两季下降，同时 Ramp 或 OpenRouter 份额也在下降
+      when:
+        kind: all_of
+        parts:
+          - {indicator: 2b.b, state: deteriorated}
+          - kind: any_of
+            parts:
+              - {indicator: 2a.d(2a), state: deteriorated}
+              - {indicator: 2a.d(2b), state: deteriorated}
+              - {indicator: 2a.d(3a), state: deteriorated}
+              - {indicator: 2a.d(3b), state: deteriorated}
+
+  # 减仓：两个不同问题同时有信号降一档；只有一个问题有信号，记录并在下一期复核
+  reduce:
+    - id: R1
+      question: "1a"
+      label: 推理算力费用占收入比连续两季上升，或未来承诺付款 ÷ 收入连续两季上升
+      when:
+        kind: any_of
+        parts:
+          - {indicator: 1a.a, state: deteriorated}
+          - {indicator: 1a.b, state: deteriorated}
+    - id: R2
+      question: "1b"
+      label: RPO 覆盖率连续两季下降，或 GPU 租赁价格指数连续 3 个月下跌
+      when:
+        kind: any_of
+        parts:
+          - {indicator: 1b.b, state: deteriorated}
+          - {indicator: 1b.a, state: deteriorated}
+    - id: R3
+      question: "2a"
+      label: 领先窗口比上一代缩短，或在多数 toB 智能体评测上失去第一
+      when:
+        kind: any_of
+        parts:
+          - {indicator: 2a.c, state: deteriorated}
+          - {indicator: 2a.a, state: deteriorated}
+    - id: R4
+      question: "2a"
+      label: 10 万美元客户数增速放缓，且 Ramp 采用率连续 3 个月下降
+      when:
+        kind: all_of
+        parts:
+          - {indicator: 2a.d(1), state: deteriorated}
+          - {indicator: 2a.d(2a), state: deteriorated}
+    - id: R5
+      question: "2b"
+      label: 同等能力下的每任务成本溢价下降，同时份额下降
+      when: {indicator: 2b.a, state: deteriorated}
+    - id: R6
+      question: "3"
+      label: 新增年化收入绝对值环比下降，或宣传口径与 GAAP 季度收入 × 4 的差距持续扩大
+      when: {indicator: 3a, state: deteriorated}
+    - id: R7
+      question: "4"
+      label: NRR 单季降幅扩大（签字 13.7：只看净收入留存）
+      when: {indicator: 4d, state: deteriorated}
+
+  # 加仓：全部满足才升一档；含未覆盖项即不满足
+  add:
+    - id: A1
+      label: 领先窗口不短于上一代，且 toB 智能体评测保持第一
+      when:
+        kind: all_of
+        parts:
+          - {indicator: 2a.c, state: normal}
+          - {indicator: 2a.a, state: normal}
+    - id: A2
+      label: 本季新增年化收入绝对值创新高
+      when: {kind: new_high, series: new_annualized_revenue}
+    - id: A3
+      label: 边际承诺强度不高于历史水平
+      when: {indicator: 1a.c, state: normal}
+    - id: A4
+      label: Ramp 与 OpenRouter 份额都没有持续下降（估算花费份额没有读数时按 token 份额）
+      when:
+        kind: all_of
+        parts:
+          - {indicator: 2a.d(2a), state: normal}
+          - {indicator: 2a.d(2b), state: normal}
+          - kind: first_covered
+            parts:
+              - {indicator: 2a.d(3b), state: normal}
+              - {indicator: 2a.d(3a), state: normal}
+    - id: A5
+      label: 当期没有任何减仓信号
+      when: {kind: no_signals, rules: [R1, R2, R3, R4, R5, R6, R7]}
+
+priority:
+  anchor_question: "2a"
+  # 文稿：2a 稳定时问题 4 的份额波动只记录。4a 放弃后问题 4 没有份额规则（R7 只看 NRR），门控对象为空。
+  gated_rules: []
+  unconditional_questions: ["1a", "1b"]
+  note: 问题 2a 是依赖链起点；问题 1 是生存约束，不受 2a 影响
+
+discipline:
+  no_add_before_first_earnings: true
+  # 用户 2026-12-09：解禁日与窗口（前 3 天、后 2 天）直接读 config/risk.yaml event_windows.ANT.lockups，不另存
+  lockup_source: risk_event_windows
+  review_points: {after_earnings: true, weeks_after_release: 8}
+  one_notch_per_action: true
+  note: 周度数据不单独触发动作，只在复核点决定；价格波动不触发本指南的动作，回撤按账户风控规则执行

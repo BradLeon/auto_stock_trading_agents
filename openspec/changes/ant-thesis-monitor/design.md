@@ -57,7 +57,9 @@ discipline:
   review_points: {after_earnings: true, weeks_after_release: 8}
 ```
 
-`deteriorate` 只允许一组封闭的数值形状：`consecutive_rise`、`consecutive_fall`、`below_previous`、`window_shorter_than_previous`。没有数值形状的指标（3b、3c、4c）声明为 `judged: true`，交给模型判读。
+`deteriorate` 只允许一组封闭的数值形状，取自 `ant-data-onboarding` 13.2–13.8 签字核对表实际用到的口径（用户 2026-12-09 决定，原只列 4 种）：`consecutive_rise` / `consecutive_fall`（可设每期最小幅度）、`latest_rise` / `latest_fall`、`growth_slowing`、`growth_slowing_by_span`、`drop_widening`、`above_history`、`window_mean_drop`、`fall_by_span`、`deflation_accelerating`、`majority_lost_first`、`any_lost_first`、`window_shorter_than_previous`，可用 `any_of` / `all_of` 组合；序列名也是封闭集合（`src/ats/schemas/thesis.py::SERIES`）。公司尚未拆分披露时可声明 `fallback` 代理条件（1a.a、2b.b，签字 13.2、13.5）。没有数值形状的指标（3b、3c、4c）声明为 `judged: true`，交给模型判读。
+
+解禁日不写在本文件：`discipline.lockup_source: risk_event_windows` 直接读 `config/risk.yaml` 的 `event_windows.<SYM>.lockups`（日期与前 3 天、后 2 天的宽度都以风控登记为准，用户 2026-12-09 决定），上面示例里的 `lockup_dates` / `lockup_window_days` 已废弃。
 
 ### D3 数值条件由代码算，语义交给模型
 项目里的约定是"配置声明范围，不声明语义"。这里的数值条件是用户预先登记的交易计划，对应架构不变式"计划写在结果之前"，所以由代码执行。这和过去 `supports_when` 的错误不同：那次是把"某段话对命题意味着什么"写成了标量；这次的条件只针对一个数字序列的形状，没有语义成分。语义部分（口径是否变化、是否一次性因素、定性指标）一律交给模型判读并留痕，模型不能改变代码的结论。
@@ -104,7 +106,7 @@ discipline:
   - 财报事件进入"已发布"状态后的首次运行。
   - 发布登记中任一旗舰发布满 8 周后的首次周六运行。
   - 不需要新的触发器：周六例行运行时判断即可。另外在 `event_routes.yaml` 的财报发布路由中加入监测任务，让财报后的复核尽快发生。
-- 禁止窗口：首份季报入库前，以及每个解禁日前后 `lockup_window_days` 天。解禁日以 424B4 核对后的日期为准。
+- 禁止窗口：首份季报入库前，以及 `config/risk.yaml` `event_windows.<SYM>.lockups` 登记的每个解禁窗口（日期按 424B4，前 3 天、后 2 天；与风控同一来源，用户 2026-12-09 决定）。
 
 ### D8 判读模型与缓存
 - 新增角色 `thesis_narrator`，模型在 `config/settings.yaml` 中配置。

@@ -177,6 +177,7 @@ layers:
                   年化运行率是第三方估算（说话人是估算方）；OpenAI 只有第三方估算。运行率不是审计收入；
                   缺失月份是真实缺口，不插值
             expect_from: [OPENAI, ANTHROPIC]
+          # TODO(l1-model-layer-coverage 6.2)：Anthropic RPO 满 3 期可比后启用 contracted_demand_backlog，并补 GOOG 积压订单采集。
           # 暂缺（2026-12-08）：已签约、未确认的收入（RPO、12 个月内确认占比）。
           # Anthropic RPO 只有 2 期（历史不足，不出读数）；Google Cloud 积压订单在 10-Q 里，尚未采集。
           # 取到 3 期可比数据后启用：
@@ -233,6 +234,7 @@ layers:
           - key: developer_routing_share
             desc: 开发者路由份额——OpenRouter 按厂商的 token 份额，近 4 周均值对前 4 周看方向。分母含大量低价模型，
                   份额会被低价模型放大
+            # TODO(l1-model-layer-coverage 6.2，约 2027-01-26)：估算花费份额满 60 天后接入读数器，与 token 份额并列。
             # 暂缺：估算花费份额（价格 2026-11-27 起才有，历史不足），满 60 天后与 token 份额并列
             expect_from: [OPENROUTER]
             direct: true
@@ -246,6 +248,7 @@ layers:
           - key: revenue_growth_direction
             desc: 收入增长**方向**。三家口径不同，只比方向、不比数值：Anthropic 用公司披露季度收入；OpenAI 用第三方估算；
                   Google 暂缺（见下）
+            # TODO(Gemini / Google Cloud 分部采集，另立任务)：取到后 expect_from 加 GOOG。
             # 暂缺（Google，按优先级）：① Gemini 纯经营数据（应用月活、每月 token、企业版 / API 客户数，来自 8-K 附件
             #   99.1 与电话会，先核实近四季是否都有可比披露）；② 与推理相关的云服务（Google Cloud 收入、营业利润、
             #   积压订单，10-Q 分部）作代理并标"代理"；③ 对现有业务的赋能（AI Overviews / AI Mode、搜索、Pixel），
@@ -279,6 +282,9 @@ layers:
                   营业成本只有年初至今数，能相减才列季度。是代理，不是公司披露的毛利
             # 暂缺：OpenAI（只有零星报道，未采）；Google（Gemini 不单独披露，Cloud 营业利润率作代理，待采）
             expect_from: [ANTHROPIC]
+          # TODO(l1-model-layer-coverage 6.2)：flagship_price_trend 与 OPENROUTER 证人约 2027-01-26 后接；
+          #   cost_per_capability 先核实 AA 有无合规的每任务成本出口（ant-data-followups 2.1 记为没有），没有就换来源；
+          #   commitment_coverage 等承诺付款满 3 期。接入时同步改 l1_lab_readings.reading_ledger 对应行。
           # 暂缺（2026-12-08）：以下三项数据已在采，历史不足，读数器在满足条件后再接——
           # - key: flagship_price_trend
           #   desc: 各家旗舰模型 API 售价（输入 / 输出，同代可比）的走势；降价本身不是坏事，要和成本对照看

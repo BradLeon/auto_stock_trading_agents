@@ -530,6 +530,11 @@ def reading_ledger(products) -> list[dict[str, str]]:
         point = economics.get(series)
         rows.append(_from_point(five, item, source, point) if point else _entry(
             five, item, source, THIN, "可比季度不足以判趋势；不出观测", "ANTHROPIC"))
+    # TODO(l1-model-layer-coverage 6.2): the four rows below are shown, never observed, until their history is long
+    # enough -- flagship price (~2027-01-26, 60 days of listed prices), estimated spend share (same date, above),
+    # cost per capability (needs a compliant per-task cost source) and commitment coverage (3 comparable periods).
+    # When a reader is added, emit its SeriesPoint from unit_economics_points / lab_competition_points and let the
+    # ledger row pick it up like the observed rows above.
     from ..products.openrouter_rankings import openrouter_model_price_series
 
     prices = _safe(lambda: openrouter_model_price_series(products, author="anthropic"), {})

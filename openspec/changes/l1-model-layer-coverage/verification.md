@@ -247,3 +247,14 @@
   层评审 3、行业配置 input_refs 1、层风险开关 1（均已登记）；另 3 项既有失败首次在此登记——
   `test_chain_regional_consumer`（需要托管队列租约）、`test_evidence_ai_production_workflow`
   （断言生产化命题不在 chain claims，L1 已有该命题）、`test_evidence_work_adoption`（snapshot_consumer 断言为旧值）。
+
+## 用户决定（12-09）
+
+- 毛利代理口径：**保留现状**（不连续单季按 `frontier_labs_revenue_trend/v1` 判方向，证据行列出缺失单季并标代理）；
+  规格 `evidence/ai-model-economics-observer` 的场景已相应改写。
+- 8.2：用户抽查 20 条，确认均为行情数据，可以排除。勾选 8.2。
+- 6.3：台账格式确认。勾选 6.3；5.1 的"点数不足在报告中写明"由台账实现，一并勾选。
+- 7.2：若是有效补充，接入 Epoch FrontierMath（先核对数据包，下载前报文件名与大小）。
+- 9.3：同意提交补跑申请（先报请求数）。
+- 6.2 余项：在 `ai_hardware.yaml` 与 `l1_lab_readings.py` 写 TODO 注释（估算花费份额、旗舰标价约 2027-01-26；
+  单位能力成本待合规来源；承诺覆盖满 3 期；RPO 积压与 Google 分部另立采集）。

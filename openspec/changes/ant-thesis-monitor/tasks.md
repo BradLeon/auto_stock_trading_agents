@@ -18,8 +18,8 @@
 
 ## 3. 模型判读
 
-- [ ] 3.1 编写 `src/ats/skills/thesis-monitor/SKILL.md`，并在 `config/settings.yaml` 增加 `thesis_narrator` 角色。验证：skill 加载测试；输入组装测试确认不含价格、持仓、盈亏或上次结论。
-- [ ] 3.2 实现判读调用与缓存（D8），校验判读结果不改变规则结论。验证：测试"相同输入第二次不发请求"和"判读结果与代码判定分开存储"。
+- [x] 3.1 编写 `src/ats/skills/thesis-monitor/SKILL.md`，并在 `config/settings.yaml` 增加 `thesis_narrator` 角色。验证：skill 加载测试；输入组装测试确认不含价格、持仓、盈亏或上次结论。
+- [x] 3.2 实现判读调用与缓存（D8），校验判读结果不改变规则结论。验证：测试"相同输入第二次不发请求"和"判读结果与代码判定分开存储"。
 
 ## 4. 投影、报告与推送
 

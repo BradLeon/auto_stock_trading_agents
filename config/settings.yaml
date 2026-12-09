@@ -76,6 +76,9 @@ llm:
     disclosure_extract: {model: deepseek/deepseek-v4.1-flash-1017, temperature: 0.0, max_tokens: 8192, structured_output_method: function_calling, reasoning: "off"}
     # 涌现命题归纳：低频（证据驱动，不设 cron），但要从一堆散落事实里归纳出可证伪命题，
     # 是判断活不是抽取活 → 走中档。产出只是给人看的待确认卡，不进因子也不进 Chief。
+    # 持仓论点监测判读（ant-thesis-monitor D8）：每周一次短上下文，只写定性指标结论与命中解释，不能改代码结论。
+    # 同一配置与同一输入的回答缓存在 llm_judgement_cache，不重复请求。
+    thesis_narrator: {model: deepseek/deepseek-v4.1-flash-1017, temperature: 0.0, structured_output_method: function_calling, max_tokens: 8192, reasoning: "off"}
     claim_proposer: {model: deepseek/deepseek-v4.1-flash-1017, structured_output_method: function_calling, max_tokens: 4096, reasoning: "off"}
     # 证据簇判读：唯一决定"这组证据对命题意味着什么"的地方。取代了原来写在 yaml 里的
     # supports_when 标量——真实数据证明那个形状是错的（SK 海力士一边说客户还在要货、

@@ -152,6 +152,12 @@ def _cache_put(key: str, payload: dict) -> None:
 # --------------------------------------------------------------------------- #
 # Narrate
 # --------------------------------------------------------------------------- #
+def _name(text: str) -> str:
+    """The indicator or rule name as listed: the model often copies the label in brackets after it
+    (2026-12-09 first run: "非编程产品披露（非编程产品的单独披露）"), which must not make the entry look foreign."""
+    return text.split("（")[0].split("(")[0].strip()
+
+
 def checked(view: NarrationView, result: MonitorResult) -> tuple[NarrationView, list[str], list[str]]:
     """Keep only entries about this run's qualitative indicators and code hits.
 
@@ -161,15 +167,16 @@ def checked(view: NarrationView, result: MonitorResult) -> tuple[NarrationView, 
     wanted, targets = set(judged_keys(result)), set(hit_targets(result))
     judged, dropped, seen = [], [], set()
     for item in view.judged:
-        if item.indicator in wanted and item.indicator not in seen:
-            judged.append(item)
-            seen.add(item.indicator)
+        name = _name(item.indicator)
+        if name in wanted and name not in seen:
+            judged.append(item.model_copy(update={"indicator": name}))
+            seen.add(name)
         else:
             dropped.append(f"定性判读 {item.indicator}")
     hits = []
     for note in view.hits:
-        if note.target in targets:
-            hits.append(note)
+        if _name(note.target) in targets:
+            hits.append(note.model_copy(update={"target": _name(note.target)}))
         else:
             dropped.append(f"命中解释 {note.target}")
     missing = sorted(wanted - seen)

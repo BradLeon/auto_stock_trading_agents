@@ -7,7 +7,8 @@ admitted company documents for the qualitative indicators.
 
 ## What you write
 1. **Qualitative indicators** (`judged`): one entry for each indicator listed under "需要判读的定性指标", no more,
-   no fewer. Give `conclusion` (`恶化`, `正常` or `无法判断`), one sentence `reason`, and `citations` copied from the
+   no fewer. Put in `indicator` the name exactly as listed before the bracket (e.g. `生态嵌入`, not
+   `生态嵌入（自有生态：带状态的嵌入）`); likewise `target` in hits. Give `conclusion` (`恶化`, `正常` or `无法判断`), one sentence `reason`, and `citations` copied from the
    passages you relied on (the part before the first "；@" is enough). With no passage that bears on the criterion,
    answer `无法判断` and say what is missing. Judge against the owner's criterion as written, not your own view.
 2. **Hits** (`hits`): one entry for each indicator the code judged deteriorating and each rule that holds, listed

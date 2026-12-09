@@ -123,3 +123,13 @@ def test_narration_is_stored_apart_and_cannot_change_code_results(result):
     assert {"命中解释 E1", "定性判读 承诺付款压力"} <= set(found.dropped)
     assert [h.target for h in found.view.hits] == ["OpenRouter 份额", "R6"]
     assert not hasattr(found.view, "indicators") and "verdict" not in NarrationView.model_fields
+
+
+def test_names_copied_with_their_bracketed_label_are_kept(result):
+    """2026-12-09 first real run: every qualitative judgement came back as "名称（说明）" and was dropped."""
+    view = full_view()
+    view.judged = [j.model_copy(update={"indicator": j.indicator + "（说明）"}) for j in view.judged]
+    view.hits[0] = view.hits[0].model_copy(update={"target": "OpenRouter 份额（周）"})
+    found = narrator.narrate(result, call=Model(view))
+    assert [j.indicator for j in found.view.judged] == ["非编程产品披露", "收入结构与行业案例", "生态嵌入"]
+    assert found.view.hits[0].target == "OpenRouter 份额" and not found.dropped

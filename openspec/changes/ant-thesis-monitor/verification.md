@@ -71,3 +71,23 @@
   "定性判读"一律丢弃并列出。
 - 测试 `tests/test_thesis_narrator.py` 8 项：skill 加载与角色配置、输入边界、命中清单、相同输入第二次 0 请求、输入或配置
   变化重新请求、不完整回答不缓存、判读不改变代码结果。全部用替身模型，0 次真实请求；真实请求在 7.1 报数后再跑。
+
+## 第 4 组：投影、报告、看板与推送（2026-12-09）
+
+- 4.1 `ThesisMonitorPayload`（角色 `thesis_monitor`，`agent/task_projection.py`）：标的、运行日、配置哈希、结论、21 个指标
+  （读数、判定、依据、代理 / 背景标记）、E/R/A 规则结果、信号优先级说明（引擎新增 `priority_note`）、复核点、加仓禁止窗口、
+  模型判读（独立字段 `narration`）、上一期引用。继承 `_NonExecutableView`：`target_weight`、`qty`、`notional` 等字段在顶层
+  被拒，规则与指标条目 `extra=forbid`，嵌套的数量字段同样被拒。发布与读取上一期在 `agents/thesis/monitor.py`；
+  `architecture_guards` 登记它只读自己的投影。测试：含 `target_weight` / `qty` / `notional` 的草稿被拒、规则内含 `quantity`
+  被拒、E1 成立只记为"成立 + 依据"。
+- 4.2 `agents/thesis/report.py`：「持仓论点监测-<标的>-<日期>.md」，首段"数据覆盖"，依次为结论、规则、指标（代码算出），
+  第四节模型解释（标明不改变判定），第五节说明与局限；同日重跑写 `-v2`，不覆盖。`report_publishers` 登记 `thesis-monitor`。
+  样例（待用户确认格式）：`samples/持仓论点监测-ANT-合成样例.md`（替身读数 + 手写合成解释）、
+  `samples/持仓论点监测-ANT-生产只读-2026-12-09.md`（12-09 生产只读读数，未请求模型）。
+- 4.3 看板 `/dashboard/thesis`（及 `/dashboard/thesis/<标的>`）与流程运行页的 `thesis_monitor` 渲染；页面与报告由同一份
+  `sections()` 生成。测试用测试库经路由取页，逐格核对与报告一致。生产库尚无监测投影，本地打开核对留到 7.1 首次真实运行后。
+- 4.4 `monitor.notify_if_changed`：只比较指标状态、规则结果、复核点标记（模型解释的措辞变化不算）；首期推送"首期监测"；
+  推送失败只记录不抛错。飞书消息用 info 类型。测试：无变化不推送；指标 / 规则 / 复核点任一变化推送一条；首期推送；推送失败不抛错。
+- 测试 `tests/test_thesis_monitor.py` 19 项；连同 thesis 其余测试与运维看板测试共 131 项通过。
+  `test_architecture_guards.py::test_the_guard_passes_on_the_current_tree…` 失败于 `agents/layer/layer_review.py` 引用
+  `ats.data.sources.l1_lab_readings`，与本组无关，未改动。

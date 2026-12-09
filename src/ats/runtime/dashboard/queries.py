@@ -835,3 +835,23 @@ def runs_on_day(paths: DashboardPaths, workflow_id: str, day: date, now: datetim
         r["first_missing"] = str(missing[0].get("detail", ""))[:200] if missing and isinstance(missing[0], dict) else ""
         r["scope"] = (_json(r.pop("request_json", None)) or {}).get("scope") or {}
     return runs
+
+
+# --------------------------------------------------------------------------- #
+# thesis monitor (ant-thesis-monitor 4.3)
+# --------------------------------------------------------------------------- #
+def thesis_runs(p: DashboardPaths, symbol: str | None = None, limit: int = 12) -> list[dict]:
+    """Published thesis-monitor projections, newest first (payload decoded)."""
+    sql = ("SELECT projection_id, scope_id, as_of, created_at, payload FROM task_projection_envelopes "
+           "WHERE agent_role = 'thesis_monitor' AND status = 'published'")
+    args: list = []
+    if symbol:
+        sql += " AND scope_id = ?"
+        args.append(symbol.upper())
+    sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    args.append(limit)
+    with read_only(p.ats) as conn:
+        rows = _rows(conn, sql, tuple(args))
+    for row in rows:
+        row["payload"] = _json(row.get("payload")) or {}
+    return rows

@@ -143,10 +143,28 @@ def material_review_report(outcomes: list[dict], *, store_path: str | None) -> d
     return {"report": "material_review", "status": "written" if paths else "skipped", "paths": paths}
 
 
+def thesis_monitor_report(outcomes: list[dict], *, store_path: str | None) -> dict[str, Any]:
+    """「持仓论点监测-<标的>-<日期>.md」 per new monitor projection (ant-thesis-monitor 4.2)."""
+    from ..agents.thesis import report as thesis_report
+    from ..config import load_sector_config
+    from ..memory import task_store_scope
+
+    refs = _new_refs(outcomes, "thesis-monitor")
+    if not refs:
+        return {"report": "thesis_monitor", "status": "skipped", "reason": "no_new_projection"}
+    folder = load_sector_config("ai_hardware").output_dir
+    if not folder:
+        return {"report": "thesis_monitor", "status": "skipped", "reason": "output_dir_unset_or_missing"}
+    with task_store_scope(store_path) as memory:
+        paths = thesis_report.write(memory, refs, output_dir=folder)
+    return {"report": "thesis_monitor", "status": "written" if paths else "skipped", "paths": paths}
+
+
 PUBLISHERS: Mapping[str, tuple[Callable[..., dict[str, Any]], ...]] = {
     "technical-review": (technical_report,),
     "fundamental-material": (material_review_report,),
     "sector-review": (chain_evidence_report, event_calibration_report),
+    "thesis-monitor": (thesis_monitor_report,),
 }
 
 

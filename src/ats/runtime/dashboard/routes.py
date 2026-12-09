@@ -89,6 +89,14 @@ def mount(app) -> None:
         runs = queries.runs_on_day(paths(), workflow_id, when, now)
         return pages.runs_day_page(workflow_id, when, runs, queries.load_catalog(), now)
 
+    @app.get("/dashboard/thesis", response_class=HTMLResponse)
+    def dashboard_thesis():
+        return pages.thesis_page(queries.thesis_runs(paths()), datetime.now(timezone.utc))
+
+    @app.get("/dashboard/thesis/{symbol}", response_class=HTMLResponse)
+    def dashboard_thesis_symbol(symbol: str):
+        return pages.thesis_page(queries.thesis_runs(paths(), symbol), datetime.now(timezone.utc), symbol=symbol.upper())
+
     @app.get("/dashboard/lineage", response_class=HTMLResponse)
     def dashboard_lineage_list():
         return pages.lineage_list_page(queries.decision_cycles(paths()), datetime.now(timezone.utc))
@@ -99,3 +107,4 @@ def mount(app) -> None:
         if detail is None:
             raise HTTPException(404, f"unknown cycle {cycle_id}")
         return pages.lineage_page(detail, datetime.now(timezone.utc))
+

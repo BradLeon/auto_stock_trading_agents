@@ -117,6 +117,7 @@ class MonitorResult:
     no_add: bool
     no_add_reasons: list[str]
     conclusion: str
+    priority_note: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -371,6 +372,14 @@ def run(config: cfg.ThesisConfig, inputs: ThesisInputs, *, today: date,
                and (r.id not in config.priority.gated_rules or anchor_signal)]
     questions = sorted({question_of[r.id] for r in counted})
     reduce_signal = "降档信号" if len(questions) >= 2 else "记录待复核" if questions else "无"
+    held_back = [r.id for r in reduces if r.outcome == HOLDS and r not in counted]
+    priority_note = (f"锚点“{config.priority.anchor_question}”"
+                     + ("有减仓信号" if anchor_signal else "没有减仓信号")
+                     + (f"；受锚点门控的规则：{'、'.join(config.priority.gated_rules)}" if config.priority.gated_rules
+                        else "；没有受锚点门控的规则")
+                     + (f"；成立但只记录：{'、'.join(held_back)}" if held_back else "")
+                     + (f"；不受锚点影响：{'、'.join(config.priority.unconditional_questions)}"
+                        if config.priority.unconditional_questions else ""))
     exit_signal = any(r.outcome == HOLDS for r in exits)
     add_signal = all(r.outcome == SATISFIED for r in adds)
 
@@ -388,4 +397,4 @@ def run(config: cfg.ThesisConfig, inputs: ThesisInputs, *, today: date,
         conclusion = "维持"
     return MonitorResult(config.symbol, today.isoformat(), config.digest(), list(indicators.values()),
                          exits, reduces, adds, exit_signal, questions, reduce_signal, add_signal,
-                         is_review, review_reasons, no_add, no_add_reasons, conclusion)
+                         is_review, review_reasons, no_add, no_add_reasons, conclusion, priority_note)

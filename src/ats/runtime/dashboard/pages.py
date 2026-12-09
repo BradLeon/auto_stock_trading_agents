@@ -86,7 +86,8 @@ _STRIP_COLOR = {"succeeded": "var(--ok)", "no_change": "#b4b2a9", "quarantined":
 def layout(title: str, active: str, body: str, *, now: datetime | None = None, refresh: bool = True) -> str:
     now = (now or datetime.now(timezone.utc)).astimezone(TZ)
     links = [("/dashboard", "总览", "overview"), ("/dashboard/sources", "数据源", "sources"),
-             ("/dashboard/workflows", "流程", "workflows"), ("/dashboard/lineage", "决策溯源", "lineage")]
+             ("/dashboard/workflows", "流程", "workflows"), ("/dashboard/lineage", "决策溯源", "lineage"),
+             ("/dashboard/thesis", "论点监测", "thesis")]
     nav = "".join(f'<a href="{h}" class="{"on" if k == active else ""}">{t}</a>' for h, t, k in links)
     return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -445,3 +446,31 @@ def runs_day_page(workflow_id: str, day, runs: list[dict], catalog: dict, now: d
             f'<div class="card scroll"><table><tr><th>运行</th><th>状态</th><th>开始（UTC）</th><th>结束（UTC）</th>'
             f'<th>作用域</th><th>任务结果</th><th>首个缺口</th></tr>{"".join(rows)}</table></div>')
     return layout(f"{workflow_id} {day}", "workflows", body, now=now)
+
+
+# --------------------------------------------------------------------------- #
+# thesis monitor (ant-thesis-monitor 4.3): the latest run, rendered from the same sections as the report
+# --------------------------------------------------------------------------- #
+def thesis_page(runs: list[dict], now: datetime, *, symbol: str = "") -> str:
+    from ...agents.thesis import report
+
+    if not runs:
+        body = (f'<h1>论点监测{(" · " + escape(symbol)) if symbol else ""}</h1>'
+                '<div class="card muted">还没有已发布的监测结果。</div>')
+        return layout("论点监测", "thesis", body, now=now)
+    latest = runs[0]
+    p = latest["payload"]
+    history = "".join(
+        f'<tr><td>{escape(r["payload"].get("run_date", ""))}</td><td>{escape(r["scope_id"])}</td>'
+        f'<td>{escape(r["payload"].get("conclusion", ""))}</td>'
+        f'<td>{"是" if r["payload"].get("review_point") else "否"}</td>'
+        f'<td class="mono">{escape(r["projection_id"][:12])}</td><td>{escape(report.stamp(r["created_at"]))}</td></tr>'
+        for r in runs)
+    body = (f'<h1>论点监测 · {escape(p.get("entity", ""))} · {escape(p.get("run_date", ""))}</h1>'
+            f'<div class="muted">最新一期，发布于 {escape(report.stamp(latest["created_at"]))}；'
+            f'投影 <span class="mono">{escape(latest["projection_id"])}</span>；'
+            f'报告文件「{escape(report.file_name(p))}」与本页内容相同。</div>'
+            + report.render_html(p)
+            + '<div class="card"><h2>历次运行</h2><table class="inner"><tr><th>运行日</th><th>标的</th><th>结论</th>'
+              f'<th>复核点</th><th>投影</th><th>发布时间</th></tr>{history}</table></div>')
+    return layout("论点监测", "thesis", body, now=now)

@@ -73,6 +73,7 @@ OWNED_PROJECTION_ROLES: dict[str, tuple[str, ...]] = {
                             "fundamental_material_review", "fundamental_risk_register"),   # event-impact-routing
     "macro_analyst": ("macro_review",),
     "technical_analyst": ("technical_review",),
+    "thesis_monitor": ("thesis_monitor",),                      # ant-thesis-monitor：只读自己的上一期
 }
 
 # Projection readers: calls through which one role can consume another's output.

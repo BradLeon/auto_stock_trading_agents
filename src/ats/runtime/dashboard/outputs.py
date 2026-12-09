@@ -15,7 +15,7 @@ ROLE_CN = {
     "information_brief": "信息简报", "fundamental_expectation_update": "预期更新",
     "fundamental_risk_register": "风险登记", "fundamental_event_review": "财报事件评审",
     "fundamental_material_review": "重大事项评审", "technical_review": "技术面", "layer_analysis": "层分析",
-    "macro_review": "宏观", "sector_allocation": "行业配置",
+    "macro_review": "宏观", "sector_allocation": "行业配置", "thesis_monitor": "论点监测",
 }
 SIGNAL_CN = {"bullish": "看多", "bearish": "看空", "neutral": "中性", "unavailable": "无读数"}
 VERDICT_CN = {"supportive": "支持", "refuting": "反驳", "contested": "有争议", "unresolved": "未定论",
@@ -209,7 +209,15 @@ def _generic(o) -> tuple[str, str]:
     return str(p.get("summary") or p.get("headline") or f"{len(pairs)} 个字段")[:120], _kv(pairs)
 
 
-_SINGLE = {"fundamental_risk_register": _risk_register, "fundamental_event_review": _event_review,
+def _thesis(o) -> tuple[str, str]:
+    from ...agents.thesis import report
+
+    p = o["payload"]
+    summary = f'{p.get("entity", "")} {p.get("run_date", "")} · {p.get("conclusion", "—")}'
+    return summary, report.render_html(p) + '<div class="muted">完整页面：<a href="/dashboard/thesis">论点监测</a></div>'
+
+
+_SINGLE = {"thesis_monitor": _thesis, "fundamental_risk_register": _risk_register, "fundamental_event_review": _event_review,
            "fundamental_material_review": _event_review, "information_brief": _information_brief,
            "technical_review": _technical, "layer_analysis": _layer, "macro_review": _macro,
            "sector_allocation": _sector}

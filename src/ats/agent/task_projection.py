@@ -66,6 +66,7 @@ AgentRole = Literal[
     "technical_review",
     "fundamental_material_review",
     "fundamental_risk_register",
+    "thesis_monitor",
 ]
 
 AGENT_ROLES: tuple[AgentRole, ...] = (
@@ -73,6 +74,7 @@ AGENT_ROLES: tuple[AgentRole, ...] = (
     "fundamental_expectation_update", "fundamental_event_review",
     "macro_review", "technical_review",
     "fundamental_material_review", "fundamental_risk_register",
+    "thesis_monitor",
 )
 
 ScopeKind = Literal["entity", "sector", "layer", "portfolio"]
@@ -742,6 +744,82 @@ class FundamentalRiskRegisterPayload(_NonExecutableView):
     seeded: bool = False            # items fixed by config/pead/<SYM>.yaml risk_register_seed (l1-model-layer 2.1)
 
 
+class ThesisIndicatorItem(_Item):
+    key: str = Field(min_length=1)            # 通俗中文名
+    doc_ref: str = ""                         # 文稿编号，只作追溯
+    question: str = ""
+    label: str = ""
+    criterion: str = ""
+    verdict: str = Field(min_length=1)        # 恶化 / 正常 / 历史不足 / 未覆盖 / 只列证据
+    shown: str = ""                           # 报告里的叫法（如 增长放缓）
+    basis: str = ""
+    used: list[Any] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    proxied: bool = False
+    background: bool = False
+
+
+class ThesisRuleItem(_Item):
+    id: str = Field(min_length=1)
+    kind: Literal["exit", "reduce", "add"]
+    label: str = ""
+    question: str = ""
+    outcome: Literal["成立", "不成立", "无法判定", "满足", "不满足"]
+    basis: str = ""
+
+
+class ThesisJudgedItem(_Item):
+    indicator: str = Field(min_length=1)
+    conclusion: Literal["恶化", "正常", "无法判断"]
+    reason: str = ""
+    citations: list[str] = Field(default_factory=list)
+
+
+class ThesisHitNote(_Item):
+    target: str = Field(min_length=1)
+    explanation: str = ""
+    caveat: Literal["无", "口径变化", "一次性因素", "数据局限"] = "无"
+    caveat_note: str = ""
+
+
+class ThesisNarration(_Item):
+    """The model's annotations, kept apart from the code result: nothing here changes a verdict or a rule."""
+    status: Literal["narrated", "cached", "skipped", "failed"]
+    judged: list[ThesisJudgedItem] = Field(default_factory=list)
+    hits: list[ThesisHitNote] = Field(default_factory=list)
+    summary: str = ""
+    dropped: list[str] = Field(default_factory=list)
+    note: str = ""                            # 跳过或失败的原因
+    cache_key: str = ""
+
+
+class ThesisMonitorPayload(_NonExecutableView):
+    """One run of a holding-thesis monitor (ant-thesis-monitor, 2026-12-09).
+
+    Says which pre-committed rule holds and on what readings; it never carries an order, a quantity or a target
+    weight (sizing fields are refused). The model narration sits in its own field and cannot alter the code result.
+    """
+
+    schema_name: str = "ThesisMonitor"
+    entity: str = Field(min_length=1)
+    run_date: str = Field(min_length=1)
+    config_digest: str = Field(min_length=1)
+    conclusion: str = Field(min_length=1)
+    indicators: list[ThesisIndicatorItem] = Field(min_length=1)
+    rules: list[ThesisRuleItem] = Field(min_length=1)
+    exit_signal: bool = False
+    reduce_signal: Literal["降档信号", "记录待复核", "无"] = "无"
+    reduce_questions: list[str] = Field(default_factory=list)
+    add_signal: bool = False
+    priority_note: str = ""
+    review_point: bool = False
+    review_reasons: list[str] = Field(default_factory=list)
+    no_add: bool = False
+    no_add_reasons: list[str] = Field(default_factory=list)
+    narration: ThesisNarration | None = None
+    previous_ref: str = ""
+
+
 class MacroTransmission(_Item):
     theme: str = Field(min_length=1)
     label: str = ""
@@ -853,6 +931,7 @@ PAYLOAD_SCHEMA_BY_ROLE: dict[AgentRole, type[_Payload]] = {
     "technical_review": TechnicalReviewPayload,
     "fundamental_material_review": FundamentalMaterialReviewPayload,
     "fundamental_risk_register": FundamentalRiskRegisterPayload,
+    "thesis_monitor": ThesisMonitorPayload,
 }
 
 

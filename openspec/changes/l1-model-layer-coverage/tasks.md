@@ -56,4 +56,4 @@
 
 - [x] 9.1 更新文档：`docs/ARCHITECTURE.md` 的层与风控归层说明、`docs/agents/SECTOR_ANALYST.md` 的 L1 描述、`docs/OPERATIONS.md` 的指数事件登记命令。验证：文档中的命令按写法能运行。
 - [x] 9.2 阶段关口：后台运行层评审、行业配置、风控、证据观察器相关的回归测试。验证：与 `docs/TEST_BASELINE.md` 对比，新增失败为 0。
-- [ ] 9.3 第二段合并后，报告请求数，经确认在生产补跑一次 sector-review。验证：L1 层评审中 ANT 的截面行不再是"没有读到证据"（或写明原因）；行业配置名称列表含 ANT 与三条 GOOG；风控日报层暴露与 3.2 的对比表一致。记录写入 `verification.md`。
+- [x] 9.3 第二段合并后，报告请求数，经确认在生产补跑一次 sector-review。验证：L1 层评审中 ANT 的截面行不再是"没有读到证据"（或写明原因）；行业配置名称列表含 ANT 与三条 GOOG；风控日报层暴露与 3.2 的对比表一致。记录写入 `verification.md`。

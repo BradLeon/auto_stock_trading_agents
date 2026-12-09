@@ -42,7 +42,7 @@
 - **THEN** A1 SHALL 判为不满足，原因为未覆盖
 
 ### Requirement: E/R/A 规则按配置计算
-退出条件任一成立 SHALL 判为退出信号；减仓信号 SHALL 按所属问题归组，两个不同问题同时有信号时 SHALL 判为降档信号，只有一个问题有信号时 SHALL 判为"记录待复核"；加仓条件全部满足 SHALL 判为升档信号。监测 SHALL NOT 计算竞品发布后的份额回撤（原指标 4a，用户 2026-12-03 放弃）；E1、E3、A4 里的份额读数 SHALL 取自指标 2a.d 的份额序列，问题 4 的减仓信号 R7 SHALL 只看净收入留存。A4 SHALL 在 Ramp 与 OpenRouter 份额都没有持续下降时才满足；OpenRouter 估算花费份额未覆盖时 SHALL 按 token 份额判定。
+退出条件任一成立 SHALL 判为退出信号；减仓信号 SHALL 按所属问题归组，两个不同问题同时有信号时 SHALL 判为降档信号，只有一个问题有信号时 SHALL 判为"记录待复核"；加仓条件全部满足 SHALL 判为升档信号。监测 SHALL NOT 计算竞品发布后的份额回撤（原指标 4a，用户 2026-12-03 放弃）；E1、E3、A4 里的份额读数 SHALL 取自 Ramp 企业采用率（月）与 OpenRouter 份额（周）两个指标，问题 4 的减仓信号 R7 SHALL 只看净收入留存。A4 SHALL 在 Ramp 与 OpenRouter 份额都没有持续下降时才满足；OpenRouter 估算花费份额未覆盖时 SHALL 按 token 份额判定。
 
 #### Scenario: 只有一个问题有减仓信号
 - **WHEN** 本期只有 R3（问题 2a）成立

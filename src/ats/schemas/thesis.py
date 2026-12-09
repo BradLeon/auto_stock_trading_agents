@@ -32,7 +32,6 @@ SERIES: dict[str, str] = {
     "rpo_coverage": "12 个月内确认的 RPO ÷ 未来 12 个月承诺付款",
     "customers_over_100k": "年收入贡献 10 万美元以上客户数",
     "ramp_adoption_monthly": "Ramp 企业付费采用率（FRED RAMPAIANTHROPIC），月",
-    "ramp_token_spend_share_weekly": "Ramp token 支出份额，周",
     "openrouter_token_share_weekly": "OpenRouter token 份额，完整 UTC 周",
     "openrouter_spend_share_weekly": "OpenRouter 估算花费份额，完整 UTC 周",
     "cost_premium_monthly": "同等能力下每任务成本溢价（AA），月",
@@ -58,6 +57,7 @@ class _Closed(BaseModel):
 class _SeriesShape(_Closed):
     series: str
     label: str = ""
+    hit_label: str = Field(default="", description="只因这一部分命中时的叫法（例：新增年化收入下降叫“增长放缓”）")
 
     @model_validator(mode="after")
     def _known_series(self):
@@ -171,7 +171,8 @@ def _series_in(condition: Any) -> set[str]:
 
 
 class Indicator(_Closed):
-    key: str
+    key: str = Field(description="通俗名字，配置与报告都用它")
+    doc_ref: str = Field(description="对应文稿里的编号（如 1a.a），只作追溯")
     label: str
     criterion: str = Field(description="文稿“什么算恶化”原文或签字时的措辞")
     frequency: Frequency
@@ -180,7 +181,7 @@ class Indicator(_Closed):
         default=None, description="主序列全无读数时改用的代理条件（例如公司未拆分披露前的代理口径）")
     fallback_note: str = ""
     judged: bool = Field(default=False, description="没有数值形状，交给模型判读、只列证据")
-    hit_label: str = Field(default="恶化", description="条件命中时的叫法（3a 叫“增长放缓”）")
+    hit_label: str = Field(default="恶化", description="条件命中时的默认叫法；某一部分单独命中时可由该部分的 hit_label 覆盖")
     note: str = ""
 
     @model_validator(mode="after")
@@ -193,7 +194,8 @@ class Indicator(_Closed):
 
 
 class Question(_Closed):
-    key: str
+    key: str = Field(description="通俗名字")
+    doc_ref: str = Field(description="对应文稿里的问题编号（如 1a）")
     label: str
     indicators: list[Indicator] = Field(min_length=1)
 
@@ -333,6 +335,16 @@ class ThesisConfig(_Closed):
 
     def indicators(self) -> dict[str, Indicator]:
         return {i.key: i for q in self.questions for i in q.indicators}
+
+    def rule_indicators(self) -> set[str]:
+        """Indicators some exit / reduce / add rule reads."""
+        rules = [*self.rules.exit, *self.rules.reduce, *self.rules.add]
+        return {ref for rule in rules for ref in _indicator_refs(rule.when)}
+
+    def background_indicators(self) -> list[str]:
+        """Indicators no rule reads: recorded as background readings, never a signal by themselves."""
+        used = self.rule_indicators()
+        return [key for key in self.indicators() if key not in used]
 
     def question_of(self) -> dict[str, str]:
         return {i.key: q.key for q in self.questions for i in q.indicators}

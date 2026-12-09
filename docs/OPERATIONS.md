@@ -66,11 +66,13 @@ ats events candidates                # 来源冲突、被挡住等你裁决的�
 | `technical-review` | 周一至周五 08:30 纽约 | `portfolio:portfolio` |
 | `macro-review` | 周六 09:00 台北 | `portfolio:portfolio` |
 | `sector-review` | 周六 09:30 台北（Dispatcher 先补跑 `layer-review`） | `sector:ai_hardware` |
+| `thesis-monitor` | 周六 11:00 台北（行业复核之后） | `portfolio:thesis-targets`＝`config/thesis/` 下有监测配置的标的（目前只有 ANT）。新加入、尚未经批准切到 dispatcher，流程页显示"已暂停" |
 
 日历事件的路由在 `config/workflow/event_routes.yaml`，常驻进程每 30 分钟（每小时 :05、:35 UTC）消费已发布的事件，重复消费不会重复派发：
 
 - 财报**计划**（前 14 天内）→ 信息简报 + 基本面例行（例行模式在财报前 `prep_days_before`＝3 个交易日内建立基线，缺则每个交易日补建）。
-- 财报**已发布**且已准入公告或申报材料 → 信息简报 + 基本面事件评审（冻结基线、打分）。
+- 财报**已发布**且已准入公告或申报材料 → 信息简报 + 基本面事件评审（冻结基线、打分）；被监测标的（`config/thesis/`）
+  另跑一次持仓论点监测（`thesis-monitor`，财报入库后的首次运行是复核点），其他标的不排出这个任务。
 - FOMC、CPI、PCE、NFP、GDP 发布 → 宏观评审。
 
 - 简报里评级为**重大及以上**、且首发或升级的**事件成分**（`material_development`，`config/workflow/event_impact.yaml`
@@ -98,6 +100,7 @@ ats events candidates                # 来源冲突、被挡住等你裁决的�
 | 产业链证据周报 | 行业评审**之后**，每周六 | `产业链证据-<标签>-<日期>.md` |
 | 基本面（PEAD）报告 | 基本面例行 / 事件评审内 | `基本面分析-<标的>-<期次>.md` |
 | 事件评级校准 | 行业评审**之后**，每周六；本周没有事件成分时不写 | `事件评级校准-<日期>.md` |
+| 持仓论点监测 | 每次论点监测产出之后，每个标的一篇；同日再跑写 `-v2`。看板另有「论点监测」页（`/dashboard/thesis`），内容与报告相同 | `持仓论点监测-<代码>-<日期>.md` |
 | 重大事件评审 | 每份基本面重大事件评审产出之后（由简报里的重大事件成分触发），每份一篇；同日再评写 `-v2` | `重大事件评审-<代码>-<日期>.md` |
 
 本次运行只复用了已有投影、没有新发布时，不会再生成一份重复的报告。技术面报告的数据来自当次发布的投影，所以不显示 VIX 与 VIX3M 的具体数值，只显示是否触发恐慌层。
@@ -120,6 +123,10 @@ ats workflow retry --trigger-key <key> --actor <谁> --reason <为什么>   # �
 - 旧手动入口（`ats macro review`、`ats pead prep`、`ats analyst information` 等）已退役，会提示对应的 `ats workflow run` 写法。
 - 某只票的重大事件评审要手动补跑：`ats workflow run --task fundamental-material --scope-kind entity --scope-id <SYM>
   --inputs-json '{"fundamental-material": {"component_refs": ["<简报投影 id>#<成分编号>"]}}'`（成分编号在简报的 `event_components` 里）。
+- 持仓论点监测手动运行（每个标的 1 次模型请求；同样输入第二次走缓存，0 次）：
+  `ats workflow run --task thesis-monitor --scope-kind entity --scope-id ANT`。只看代码结果、不请求模型：加
+  `--inputs-json '{"thesis-monitor": {"use_llm": false}}'`。只在指标状态、规则结果或复核点变化时推送飞书。
+  切到定时运行：`ats dispatch resume --workflow thesis-monitor --approval "<批准原话>" --actor <谁> --reason <为什么>`。
 - 公司风险项初始化（event-impact-routing 4.1，一次性）：`python -m ats.agents.fundamental.material --init` 先列出缺风险项的
   target 与请求数，确认后加 `--apply` 执行；之后每次建财报基线时自动刷新。要让已有清单立刻吸收近期简报里的新风险，
   加 `--rebuild`（全部重建一版，保留上一版引用；每个标的 1 次请求）。

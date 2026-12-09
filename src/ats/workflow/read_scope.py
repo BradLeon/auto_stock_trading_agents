@@ -149,7 +149,7 @@ def read_projection(store, *, consumer, role, scope, at=None, projection_id="", 
               "sector_allocation": "sector", "fundamental_expectation_update": "fundamental",
               "fundamental_event_review": "fundamental", "fundamental_material_review": "fundamental",
               "macro_review": "macro",
-              "technical_review": "technical"}
+              "technical_review": "technical", "thesis_monitor": "fundamental"}
     manifest = load_yaml(REPO_ROOT / "config/data/target_dataflow_coverage.yaml")
     contract = next(row for row in manifest["consumers"] if row["id"] == consumer)
     if owners.get(role) != consumer and owners.get(role) not in contract["allowed_projection_inputs"]:

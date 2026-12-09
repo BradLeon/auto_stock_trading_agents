@@ -5,9 +5,10 @@ Calendar records select an allow-listed task ID; they never carry executable tex
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -114,4 +115,18 @@ def resolve_event_route(event: Mapping[str, Any], *, materials: list[Mapping[str
         window_timezone=str(match.get("window_timezone", "America/New_York")))
 
 
-__all__ = ["EventRoute", "RouteError", "resolve_event_route"]
+def route_applies(workflow_id: str, scope, *, config_dir: str | Path | None = None) -> bool:
+    """Whether a routed workflow applies to this event's scope.
+
+    `thesis-monitor` shares the earnings-release route with Information and Fundamental, but only symbols with a
+    monitor config (config/thesis/<SYM>.yaml) have a thesis to check; every other workflow applies everywhere.
+    """
+    if workflow_id != "thesis-monitor":
+        return True
+    if getattr(scope, "kind", "") != "entity":
+        return False
+    root = Path(config_dir or REPO_ROOT / "config")
+    return (root / "thesis" / f"{str(scope.id).upper()}.yaml").exists()
+
+
+__all__ = ["EventRoute", "RouteError", "resolve_event_route", "route_applies"]

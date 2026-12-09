@@ -34,6 +34,9 @@ TASK_ROLE: dict[str, AgentRole] = {
     "fundamental-material": "fundamental_material_review",
     "macro-review": "macro_review",
     "technical-review": "technical_review",
+    # ant-thesis-monitor (2026-12-09): pre-committed exit / reduce / add rules over one held name's thesis. Reads
+    # data products only (no other analyst's projection), so it has no dependency and no cross-analyst edge.
+    "thesis-monitor": "thesis_monitor",
 }
 ALLOWED_CROSS_ANALYST_EDGES = {
     ("layer_analysis", "sector_allocation"),
@@ -54,6 +57,7 @@ TASK_POLICIES: dict[str, dict[str, Any]] = {
                       "resource_group": "llm"},
     "technical-review": {"trigger_modes": ("manual", "schedule", "event"),
                          "resource_group": "market-data"},
+    "thesis-monitor": {"trigger_modes": ("manual", "schedule", "event"), "resource_group": "llm"},
 }
 TASK_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "layer-review": (), "information-brief": (),
@@ -62,6 +66,7 @@ TASK_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "fundamental-event": ("information-brief",),
     "fundamental-material": ("information-brief",),
     "macro-review": (), "technical-review": (),
+    "thesis-monitor": (),
 }
 FRESHNESS_SECONDS: dict[str, int] = {
     # Information and Routine reuse while their data vintage is unchanged (user ruling 2026-10-16,
@@ -77,6 +82,8 @@ FRESHNESS_SECONDS: dict[str, int] = {
     "fundamental-event": 4 * 86_400, "macro-review": 7 * 86_400,
     "fundamental-material": 14 * 86_400,   # a material review is valid 14 days; a new development re-publishes it
     "technical-review": 24 * 3_600,   # with its market-session vintage: reused within one session (2026-10-16)
+    # A same-day rerun reuses the run; the Saturday run and an earnings run on another day always recompute.
+    "thesis-monitor": 12 * 3_600,
 }
 # A model-service outage (connection reset, rate limit) rarely clears in one second. Information fans out one
 # task per target, so its retry waits a couple of minutes (2026-11-02: 10-27 and 10-30 failed twice within 1 s).
@@ -88,6 +95,7 @@ TIMEOUT_SECONDS: dict[str, int] = {
     "layer-review": 900, "information-brief": 900, "sector-review": 3_600,
     "fundamental-routine": 900, "fundamental-event": 1_200, "fundamental-material": 900,
     "macro-review": 900, "technical-review": 600,
+    "thesis-monitor": 900,
 }
 
 
@@ -422,6 +430,17 @@ def _scopes(task_id: str, requested_scope: ProjectionScope, config_dir: Path) ->
         if not symbols:
             raise ContractError(f"{task_id} has an empty entity scope")
         return [ProjectionScope(kind="entity", id=symbol) for symbol in symbols]
+    if task_id == "thesis-monitor":
+        if requested_scope.kind == "entity":
+            symbols = [requested_scope.id.upper()]
+            if not (config_dir / "thesis" / f"{symbols[0]}.yaml").exists():
+                raise ContractError(f"thesis-monitor has no config for {symbols[0]} (config/thesis/)")
+        else:
+            folder = config_dir / "thesis"
+            symbols = sorted(p.stem.upper() for p in folder.glob("*.yaml")) if folder.is_dir() else []
+        if not symbols:
+            raise ContractError("thesis-monitor has an empty entity scope")
+        return [ProjectionScope(kind="entity", id=symbol) for symbol in symbols]
     if task_id == "sector-review":
         if requested_scope.kind != "sector":
             raise ContractError("sector-review requires a sector scope")
@@ -469,6 +488,11 @@ def _config_paths(task_ids: Iterable[str], scope_id: str,
         paths.add("technical.yaml")
     if "macro-review" in task_ids:
         paths.add("macro.yaml")
+    if "thesis-monitor" in task_ids:          # its rules and the lockup windows it reads from risk.yaml
+        import os
+
+        root = Path(os.environ.get("ATS_CONFIG_DIR", REPO_ROOT / "config"))
+        paths |= {"risk.yaml", *(f"thesis/{p.name}" for p in sorted((root / "thesis").glob("*.yaml")))}
     if "information-brief" in task_ids:
         paths |= {f"pead/{entity.upper()}.yaml" for entity in brief_entities}
     # event-impact-routing: the event config joins a task's lineage only once the switch that makes the task read

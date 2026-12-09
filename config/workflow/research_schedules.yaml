@@ -38,3 +38,10 @@ workflows:
     task_ids: [sector-review]
     scope: {kind: sector, id: ai_hardware}
     cron: {day_of_week: sat, hour: 9, minute: 30, timezone: Asia/Taipei}
+  thesis-monitor:
+    # ant-thesis-monitor 5.1 (2026-12-09)：持仓论点监测，排在 09:30 行业复核之后（行业复核首跑约 21 分钟）。
+    # 只在负责人切到 dispatcher 后生效；切换需批准（7.1 先手动跑两次）。范围 = config/thesis/ 下的标的（目前只有 ANT）。
+    enabled: true
+    task_ids: [thesis-monitor]
+    scope: {kind: portfolio, id: thesis-targets}
+    cron: {day_of_week: sat, hour: 11, minute: 0, timezone: Asia/Taipei}

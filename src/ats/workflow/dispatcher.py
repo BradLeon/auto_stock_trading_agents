@@ -939,6 +939,7 @@ def default_adapters() -> dict[str, TaskAdapter]:
         "fundamental-material": _fundamental_material_adapter,
         "macro-review": _macro_adapter,
         "technical-review": _technical_adapter,
+        "thesis-monitor": _thesis_monitor_adapter,
     }
 
 
@@ -1062,6 +1063,18 @@ def _fundamental_material_adapter(context: TaskContext) -> TaskAdapterResult:
                "data_vintage_refs": list(context.data_vintage_refs)})
     result = run_fundamental_pass(request)
     return TaskAdapterResult(detail=str(result.get("summary", "material review completed")))
+
+
+def _thesis_monitor_adapter(context: TaskContext) -> TaskAdapterResult:
+    """ant-thesis-monitor: one held name's pre-committed rules, then the model narration, then Feishu on change."""
+    from datetime import datetime
+
+    from ..agents.thesis.entry import run_monitor
+
+    as_of = datetime.fromisoformat(context.plan.as_of)
+    result = run_monitor(context.task.scope.id, store=context.store, today=as_of.date(), as_of=as_of,
+                         use_llm=_use_llm(context), run_once=context.run_once)
+    return TaskAdapterResult(detail=result["summary"])
 
 
 def _macro_adapter(context: TaskContext) -> TaskAdapterResult:

@@ -94,3 +94,28 @@
 - 4.2 用户 12-09 反馈：格式可以，但依据缺数字。已改：各形状的依据写出所用读数与变化量（例如 R6"新增年化收入环比下降：
   2026-06-30 273.0 亿 → 2026-09-30 216.0 亿，变化 −56.9 亿（−20.9%）"），历史不足时列出现有读数；规则依据带上所引指标的完整依据；
   金额按"亿"显示并在说明中注明单位为美元。两份样例已重新生成。
+
+## 第 5 组：调度（2026-12-09）
+
+- 5.1 任务 `thesis-monitor`（角色 `thesis_monitor`，无依赖，资源组 llm，超时 900 秒，同日 12 小时内复用）：
+  `workflow/planning.py`（范围 = `config/thesis/` 下的标的；计划登记 `thesis/<SYM>.yaml` 与 `risk.yaml`）、
+  `workflow/dispatcher.py`（`_thesis_monitor_adapter` → `agents/thesis/entry.run_monitor`）、消费者映射（`fundamental`）、
+  `workflow_owners.yaml`、`research_schedules.yaml`（周六 11:00 台北，行业复核 09:30 之后）、`event_routes.yaml`
+  （并入财报"已发布"路由；路由只取第一条匹配规则，所以不能另起一条；`routing.route_applies` 让没有监测配置的标的不排出该任务，
+  日历派发、等待记录、版本对账、覆盖核验四处都用它过滤）。
+  - 新任务在生产库没有负责人行：`schedule_runtime.current_owner` 对研究类工作流的缺行按 `legacy`（暂停）处理，
+    首次经批准的 `ats dispatch resume` 才登记（与 fundamental-material 同一机制）。不这样做，常驻调度读到新时间表会因
+    "owner missing" 报错。
+  - 生产核对（只读）：`ats dispatch coverage-expected` 的 12-12 窗口列出 `thesis-monitor entity:ANT`；对日历里全部财报事件跑一遍
+    `owner_mode`（324 次）不报错；文档里的手动命令能建出计划（实例 `thesis-monitor:entity:ANT`，配置 `risk.yaml`、`thesis/ANT.yaml`）。
+  - 常驻调度在 21:21 重启以加载新代码（运行中的旧代码每轮会读改过的 `event_routes.yaml`，会因未知任务名拒绝整份路由）；
+    重启后正常，12-09 的首席决策周期仍是待批准。
+- 5.2 流程页：`catalog_zh.yaml` 新增说明（是什么、读哪些数据、谁在用、坏了影响什么）；从未切到 dispatcher 的研究工作流、
+  以及首次切换之前的计划格显示"已暂停"而不是"应跑未跑"；切换后漏跑仍显示"应跑未跑"（新测试）。
+  待第一次周六例行运行后核对格子与运行记录一致、人为跳过显示"应跑未跑"，未勾。
+- 5.3 `docs/ARCHITECTURE.md`（数据—Agent 对接图、角色契约表、Payload）与 `docs/OPERATIONS.md`（时间表、财报路由、报告表、
+  手动运行与切换命令）。手动命令在 7.1 真实运行时按原样执行。
+- 测试：`tests/test_thesis_schedule.py` 9 项，`tests/test_ops_dashboard.py` 新增 1 项；相关 16 个测试文件 332 项通过。
+  4 项失败与本组无关，在未改动的 HEAD 上同样失败（owner-switch 初始化、ai_hardware 计划扇出数、layer_split 未知层、
+  layer_review 引用数据源）。
+- 数据读取：定时运行与回放一样用只读连接读平台数据库，不记录消费快照；写入只有投影与判读缓存。

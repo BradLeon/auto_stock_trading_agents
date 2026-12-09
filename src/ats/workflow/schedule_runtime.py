@@ -505,6 +505,10 @@ def current_owner(workflow, scope, *, candidate=None):
         row = conn.execute("SELECT owner,scope FROM schedule_scope_owners WHERE workflow=? AND scope IN (?, '*') ORDER BY scope='*' LIMIT 1",
                            (workflow, canonical(scope))).fetchone()
         if row is None:
+            # A research workflow added after the authority was initialized (fundamental-material, thesis-monitor)
+            # has no owner row until its first approved resume (owner_switch registers it then): it is paused.
+            if workflow in RESEARCH_WORKFLOW_CONSUMER:
+                return "legacy"
             raise ScheduleAuthorityError("schedule workflow owner missing")
         from .isolation import verified_isolation_root
         return candidate if candidate and row[1] == '*' and verified_isolation_root() is not None else row[0]
@@ -633,6 +637,7 @@ def expected_triggers(start, end, *, config_dir=None):
     from ..agent.task_projection import ProjectionScope
     from .ownership import event_trigger_switches
     from .planning import _scopes
+    from .routing import route_applies
     from .run_contracts import TriggerContext
 
     if start.tzinfo is None or end.tzinfo is None or start > end:
@@ -716,6 +721,8 @@ def expected_triggers(start, end, *, config_dir=None):
                         scope = {"kind": "entity", "id": entity} if route["scope_resolver"] == "event_entity" else {"kind": "portfolio", "id": ""}
                         context = TriggerContext(kind="event", event_id=record["event_id"], event_version=str(record["event_version"]))
                         for workflow in route["workflow_ids"]:
+                            if not route_applies(workflow, ProjectionScope.model_validate(scope), config_dir=root):
+                                continue        # thesis-monitor: only symbols with a monitor config
                             add(workflow, scope, context, "dispatcher")
     files = ["settings.yaml", "events.yaml", "pead.yaml", "workflow/research_schedules.yaml", "workflow/event_routes.yaml", "workflow/workflow_owners.yaml"]
     if (root / "workflow/trade_schedules.yaml").is_file():
@@ -809,6 +816,9 @@ RESEARCH_WORKFLOW_CONSUMER = {
     "fundamental-routine": "fundamental", "fundamental-event": "fundamental",
     "macro-review": "macro", "technical-review": "technical",
     "fundamental-material": "fundamental",      # event-impact-routing (2026-11-16): added after initialization
+    # ant-thesis-monitor (2026-12-09): reads company disclosures and market readings of a held name; added after
+    # initialization, so it stays paused until its first approved resume.
+    "thesis-monitor": "fundamental",
 }
 _OWNER_LOG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS schedule_owner_log (

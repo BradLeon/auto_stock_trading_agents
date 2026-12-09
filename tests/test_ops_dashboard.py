@@ -191,6 +191,33 @@ def test_grid_marks_missed_paused_and_holiday(var, tmp_path):
     assert [r["run_id"] for r in runs] == ["r1", "r2"]
 
 
+def test_grid_a_workflow_before_its_first_switch_is_paused_not_missed(var, tmp_path):
+    """ant-thesis-monitor 5.2: a weekly workflow waiting for its approved resume is not "应跑未跑"; once handed to
+    the Dispatcher, a skipped Saturday is."""
+    _db(var / "ats.sqlite", """
+        CREATE TABLE workflow_runs (run_id TEXT, request_json TEXT, status TEXT, started_at TEXT, created_at TEXT,
+          ended_at TEXT, result_json TEXT);
+        CREATE TABLE decision_cycles (cycle_id TEXT, status TEXT, created_at TEXT, research_snapshot TEXT);""").commit()
+    disp = _db(var / "phase_f_dispatch.sqlite", """
+        CREATE TABLE schedule_runtime_claims (workflow TEXT, status TEXT, identity TEXT, updated_at TEXT);
+        CREATE TABLE schedule_owner_log (seq INTEGER, workflow TEXT, action TEXT, at TEXT);""")
+    disp.execute("INSERT INTO schedule_owner_log VALUES (1, 'technical-review', 'switch', '2026-11-12T00:00:00+00:00')")
+    disp.commit()
+    cfg = tmp_path / "wf"
+    cfg.mkdir()
+    (cfg / "research_schedules.yaml").write_text(
+        "version: '1'\nworkflows:\n  thesis-monitor:\n    enabled: true\n"
+        "    cron: {day_of_week: sat, hour: 11, minute: 0, timezone: Asia/Taipei}\n"
+        "  technical-review:\n    enabled: true\n"
+        "    cron: {day_of_week: sat, hour: 11, minute: 0, timezone: Asia/Taipei}\n", encoding="utf-8")
+    (cfg / "trade_schedules.yaml").write_text("version: '1'\nworkflows: {}\n", encoding="utf-8")
+    _days, rows = queries.workflow_grid(_paths(var, cfg), NOW, days=14)
+    by = {r.workflow_id: {c.day.isoformat(): c.state for c in r.cells} for r in rows}
+    assert by["thesis-monitor"]["2026-11-14"] == "paused"          # never handed to the Dispatcher
+    assert by["technical-review"]["2026-11-07"] == "paused"        # before its first switch (11-12)
+    assert by["technical-review"]["2026-11-14"] == "missed"        # owned since 11-12, Saturday skipped
+
+
 # --------------------------------------------------------------------------- #
 # lineage agrees with the Chief report
 # --------------------------------------------------------------------------- #

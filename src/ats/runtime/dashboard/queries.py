@@ -498,6 +498,10 @@ def _pause_spans(paths: DashboardPaths) -> dict[str, list]:
             spans.append((at, None))
         elif row["action"] == "switch" and spans and spans[-1][1] is None:
             spans[-1] = (spans[-1][0], at)
+        elif row["action"] == "switch" and not spans:
+            # Before its first switch a workflow was never the Dispatcher's to run (e.g. thesis-monitor, added
+            # 2026-12-09 and waiting for its approved resume): its scheduled days are not "应跑未跑".
+            spans.append((datetime.min.replace(tzinfo=timezone.utc), at))
     return windows
 
 
@@ -535,6 +539,10 @@ def workflow_grid(paths: DashboardPaths, now: datetime | None = None, days: int 
     day_list = [ny_today - timedelta(days=i) for i in range(days - 1, -1, -1)]
     pauses, trading = _pause_spans(paths), {}
 
+    def never_owned(wid: str) -> bool:
+        """A research workflow the owner log has never mentioned was never handed to the Dispatcher (paused)."""
+        return bool(pauses) and wid not in pauses and any(w == wid and k == "research" for w, k, _c in specs)
+
     def cells_for(wid: str, cron: dict | None, events: list[tuple]):
         """events: (local day, state, run id, note[, cycle id])."""
         by_day: dict[date, Cell] = {d: Cell(d) for d in day_list}
@@ -560,7 +568,8 @@ def workflow_grid(paths: DashboardPaths, now: datetime | None = None, days: int 
                 moment = datetime(d.year, d.month, d.day, *due_at, tzinfo=tz)
                 if moment > now:
                     cell.state = "future"
-                elif any(start <= moment and (end is None or moment < end) for start, end in pauses.get(wid, [])):
+                elif never_owned(wid) or any(start <= moment and (end is None or moment < end)
+                                             for start, end in pauses.get(wid, [])):
                     cell.state = "paused"
                 elif wd <= set(range(5)) and not _is_trading_day(d, trading):
                     cell.state = "holiday"

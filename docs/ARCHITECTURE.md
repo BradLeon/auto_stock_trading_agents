@@ -293,6 +293,7 @@ flowchart LR
         FUND["基本面分析师<br/>PEAD"]
         MACRO["宏观分析师"]
         TECH["技术面分析师"]
+        THESIS["持仓论点监测<br/>预先写好的退出 / 减仓 / 加仓规则<br/>（确定性引擎 + 模型解释）"]
     end
 
     subgraph MEMORY["隔离的 Workflow Memory / Task Projections"]
@@ -302,6 +303,7 @@ flowchart LR
         FUND_OUT["财报前预期基线<br/>财报后 Surprise Scorecard、指引与建议"]
         MACRO_OUT["宏观 Regime、影响路径与风险情景"]
         TECH_OUT["量价读数与建议敞口"]
+        THESIS_OUT["ThesisMonitor<br/>指标判定、规则结果、复核点与加仓禁止窗口"]
     end
 
     subgraph DECISION["决策、审批与执行"]
@@ -337,6 +339,12 @@ flowchart LR
 
     MARKET_DATA --> TECH
     TECH --> TECH_OUT
+
+    COMPANY_DATA -->|公司披露指标| THESIS
+    HIER_DATA -->|OpenRouter 份额与标价、评测与发布登记、Ramp、GPU 租价| THESIS
+    RISK_RULES -->|解禁窗口| THESIS
+    THESIS --> THESIS_OUT
+    THESIS_OUT -.->|报告、看板、状态变化推送飞书<br/>暂不进 Chief（ant-decision-integration）| BOSS
 
     LAYER_OUT --> CHIEF
     INTEL_OUT --> CHIEF
@@ -532,6 +540,7 @@ TaskProjection
 | Fundamental Analyst | 公司研究包、产业链事实、`InformationBrief`（含事件成分） | `FundamentalExpectationUpdate` / `FundamentalEventReview` / `FundamentalMaterialReview` / `FundamentalRiskRegister` | 不读取 Sector 或 Macro 观点，不执行最终风控；重大事件评审不评估整层共同部分 |
 | Macro Analyst | 宏观数据包、政策和地缘文档 | `MacroReview` | 不读取其他分析师观点 |
 | Technical Analyst | 实时市场包和量价派生指标 | `TechnicalReview` | 不读取其他分析师观点 |
+| Thesis Monitor（任务 `thesis-monitor`） | `config/thesis/<SYM>.yaml` 的问题、指标与 E/R/A 规则；公司披露指标、OpenRouter 份额与标价、评测与发布登记、Ramp、GPU 租价、风控登记的解禁窗口；只读自己的上一期 | `ThesisMonitor` | 不读取其他分析师观点；不含目标权重、数量或订单；模型解释不能改变代码判定 |
 | Chief | 全部被要求的分析投影、组合、历史和绩效 | `ChiefDecisionRevision` | 不能越过 Risk 或 Boss 到 Trader |
 | Risk Officer | 交易提案、组合快照、市场快照、规则包 | `DecisionRiskReview` | 不读取分析师观点，不静默改单 |
 | Trader | 已通过 Risk 和 Boss 的 approval token | `ExecutionResult` | 不接受未审批的决策或任意文本指令 |
@@ -548,6 +557,7 @@ TaskProjection
 - `FundamentalRiskRegister`：按标的维护的公司特有风险项（关键人、治理、客户集中度、监管个案等）及其证伪条件，全年有效，建财报基线时刷新。
 - `MacroReview`：regime、影响传导、情景、时间范围和主要风险。
 - `TechnicalReview`：量价读数、趋势状态、失效条件和建议敞口。
+- `ThesisMonitor`：一只持仓按预先写好的论点规则检查一次的结果——每个指标的读数、判定（恶化 / 正常 / 历史不足 / 未覆盖 / 由模型判读）与依据，E/R/A 每条规则是否成立，信号优先级说明，是否复核点（财报入库或竞品 / 自家旗舰发布满 8 周后的首次运行），是否处于加仓禁止窗口（首份季报前、风控登记的解禁窗口），以及单独一栏的模型解释（ant-thesis-monitor）。
 - `ChiefDecisionRevision`：完整交易提案或 No Action、研究投影引用、决策理由和可验证假设。
 - `DecisionRiskReview`：硬规则结果、交易前后指标、违规项、允许边界和 counterproposal。
 

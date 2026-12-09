@@ -276,6 +276,13 @@ ats events label --event-id earnings:ANT:unlabeled:release --fiscal-label FY2026
 ats events register --entity ANT --date YYYY-MM-DD --fiscal-label FY2026Q4 --actor <谁> --reason "<依据>" --evidence-json '{"source": "<公告链接>"}'
 ```
 
+**指数纳入**（只显示、不拦单）。指数方公告后人工登记宣布日、调仓日（指数基金收盘调仓）和生效日（开盘前），
+三者在主理人上下文和风控日报的事件风险里显示。2026-12 的 ANT 纳入 Nasdaq-100 即按此登记：
+
+```bash
+ats events register-index --entity ANT --index NDX --announced 2026-12-03 --rebalance 2026-12-18 --effective 2026-12-21 --source-url "<指数方公告链接>" --actor <谁> --reason "<依据>"
+```
+
 ## 7. 交易路径（已切换 S1–S5；实盘锁定）
 
 - 切换进度（2026-11-01）：Chief、风控、Trader、Clerk 改读新路径（S1；读路由表本身已于 2026-11-11 随 R5d 删除，读取只按声明与业务 scope），决策记录读取方读审计表（S2），命令行审批与账本成对切换的代码已生效（S3），**`clerk-daily` 已启用**（S4，交易日 18:00 纽约；11-02 起由 16:30 改为 18:00）。**`chief-daily` 已启用**（S5，2026-11-02；11-03 由 09:00 改为 09:45 纽约，台北冬令时 22:45，因为订单规范化只接受常规时段内的实时买卖价，开盘前的周期过不了，见 blockers B9）。批准时重审存下来的报价只验绑定，不再按 30 秒判过期（B1，`5f38b8b`）；Clerk 的账本读取各限时 30 秒、对账读失败的窗口记 `failed` 可重跑（B4，`d0da96a`）。记录见 `openspec/changes/archive/2026-11-12-switch-trade-path-and-retire-r5/blockers-2026-11-01.md`。

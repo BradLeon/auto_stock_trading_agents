@@ -207,3 +207,43 @@
   ⑤ 的"支持"来自它。
 - 测试：`tests/test_l1_lab_readings.py` 新增 3 项（缺读原因、来源分开与代理标注、上下文含台账），共 13 项通过；
   层评审、行业报告、配置相关 127 项通过，5 项为既有失败（层评审 3、行业配置 input_refs 1、层风险开关 1）。
+
+## 7. L1 命题演进（12-09）
+
+### 7.1 未归属观测池
+
+- 核对结论：没有按证人表丢弃的路径。文章抽取时说话人不是任何命题的证人，`concept_menu` 只是不给它维度菜单，
+  观测以 concept 为空入库（`agents/evidence/observer.py`）；`unmapped_observations` 不按实体或层过滤；
+  提议者把全部层的已声明命题（含 L1）作为"已有命题"给模型。受治理读数器产出的 L1 观测都带维度，按设计不进池。
+- 生产只读（12-09，8.1 过滤后）：未归属且未冻结的观测 8,909 条；池取最新 500 条，覆盖 11-30 至 12-08，
+  其中 ANTHROPIC 13、OPENAI 9、GOOG 8。池按时间截断，约一周的窗口；这是现有设计，不在本项改动。
+- 测试：`tests/test_chain_induction.py::test_l1_lab_facts_outside_every_witness_table_still_reach_the_gate`
+  ——4 条合成的 L1 未归属观测（3 家说话人）全部入池并触发闸门；同批一条纯股价句被排除、不入池。
+
+### 7.2 新领域评测可得性（只检索公开页面摘要，未下载数据；待用户决定接入哪些）
+
+| 领域 | 评测 | 公开出口 | 历史与覆盖 | 版本与可比性 | 条款 | 建议 |
+|---|---|---|---|---|---|---|
+| 数学 | Epoch FrontierMath（Tiers 1–3、Tier 4） | Epoch 基准数据包 `epoch.ai/data/benchmark_data.zip`（元数据标 CC BY 4.0，未下载核对） | 2024 年起；三家都有成绩（二手来源称最好约 95%，未核实） | v1 与 v2 不可比；Tier 4 曾修正两题；OpenAI 可接触部分题目 | CC BY 4.0（同已接入的 Epoch 能力指数） | **候选，优先**：与现有 Epoch 采集同源同条款，按 v2 单独成比较组 |
+| 数学 | MathArena（AIME/HMMT/USAMO 2026、ArXivMath 月度） | GitHub `eth-sri/matharena` 与 HuggingFace 原始答案 | 按赛事，每场一次快照；ArXivMath 月度有更新，部分早期轮次已弃用 | 每场题目不同，只能同场比较，不能拼时间序列 | USAMO 2026 数据集为 CC BY-NC-SA 4.0（非商业） | 候选，待查条款：非商业许可可能不适用于投资用途 |
+| 密码学 | CryptanalysisBench（Carlini、Tramèr 等，NeurIPS 2026） | 论文与任务集；未见在线榜单 | 191 个任务、六类原语；只有论文时点成绩 | 一次性论文结果 | 未查 | **记为候选**：没有可追踪的读数 |
+| 密码学 | AICrypto | 论文（arXiv 2507.09580，多版） | 选择题、CTF、证明题；各版本题量不同 | 版本间不可比 | 未查 | 记为候选：无榜单 |
+| 生物制药 | LABBench2（FutureHouse） | 数据集与评测框架公开 | 只见聚合站单模型自报分数，无第三方多模型榜单 | 新版本，与 LAB-Bench 不可比 | 论文 CC BY-SA 4.0；数据集条款未查 | 记为候选：没有第三方多家成绩 |
+
+- 结论：只有 FrontierMath 现在具备"免费公开出口 + 第三方成绩 + 三家可比"；其余或只有论文时点结果，或许可不清。
+  接入 FrontierMath 需要：下载数据包核对字段与历史（下载前另报文件名与大小）、给 `frontier_ai_capability` 加评测、
+  放开非百分比单位约束（如需要）。不调模型。
+- 来源：epoch.ai/benchmarks/frontiermath、ourworldindata.org/grapher/ai-frontiermath-over-time、matharena.ai/competitions、
+  github.com/eth-sri/matharena、arxiv.org/abs/2607.18538、arxiv.org/abs/2507.09580、arxiv.org/html/2604.09554v2。
+
+## 9.1、9.2（12-09）
+
+- 9.1 文档：`docs/ARCHITECTURE.md` 10.2 补按比例归层与 L1 15% 上限、13.1 补指数纳入事件；
+  `docs/agents/SECTOR_ANALYST.md` 重写"L1 的读法"（三问、公司披露第一方序列、证据读数排名、读数台账、按比例归层、股价句排除）
+  并更新上限表 L1 行；`docs/OPERATIONS.md` 第 6 节补 `ats events register-index` 用法。命令参数与 `ats events --help`
+  一致，ANT 纳入 NDX 事件已在日历中（`ats events upcoming` 显示 12-18 `index_inclusion`），未重复登记。
+- 9.2 阶段回归：`./scripts/run_tests.sh -p no:randomly` 跑层、行业、风控、证据、观察器、链路相关 51 个文件，
+  **8 failed / 666 passed**。8 项在今天改动之前的 64c0833 干净工作树上同样失败，**新增失败 0**：
+  层评审 3、行业配置 input_refs 1、层风险开关 1（均已登记）；另 3 项既有失败首次在此登记——
+  `test_chain_regional_consumer`（需要托管队列租约）、`test_evidence_ai_production_workflow`
+  （断言生产化命题不在 chain claims，L1 已有该命题）、`test_evidence_work_adoption`（snapshot_consumer 断言为旧值）。

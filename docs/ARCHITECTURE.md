@@ -715,6 +715,10 @@ projection ID、content hash、as-of 和新鲜度状态，以及这次决策读�
 3. 确定性风险引擎负责 pass/fail 和交易前后指标；Risk Agent 只负责解释、聚合冲突和生成结构化边界。
 4. Risk 提出的数量裁剪或替代方案是 counterproposal，由 Chief 接受后生成新 revision。
 5. 默认最多 3 轮自动修订；超过后进入 `manual_review`，不进入 Boss 或 Trader。
+6. 行业层限额按**归层比例**计算：多数标的整只归一层（`instruments.<代码>.layer_key`）；按业务拆层的标的声明
+   `layer_split`（2026-12-07 起 GOOG：L1 30%、L2 50%、L5 20%），持仓市值按比例计入各层。层静态上限见
+   `risk.yaml` 的 `sector_layer_caps`（L1 15%），有效上限随行业配置结论只下调（超配 1.0、标配 0.6、低配 0.3）。
+   行业配置的名称列表按同一比例在各层列出多层成员，不推出持仓上限。
 
 ### 10.3 Boss 审批
 
@@ -854,6 +858,7 @@ Critic 可用于低频复盘叙事，但它的输出是附加分析，不是 ord
 - FOMC 会议、决议和发布会。
 - CPI、PCE、NFP、GDP 等核心宏观发布。
 - 人工创建的公司、行业或系统事件。
+- 指数纳入（`index_inclusion`：宣布日、指数基金调仓日、生效日），人工登记，只在主理人上下文与风控日报中显示，不拦单。
 
 `config/events.yaml` 是人工覆盖和自定义事件层，不是可自动发现事件的主数据源。
 

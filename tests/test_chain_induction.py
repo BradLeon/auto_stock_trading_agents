@@ -220,3 +220,26 @@ def test_pending_proposal_reaches_no_factor_and_no_chief(monkeypatch):
     ctx = assemble.projection_context_block([])
     assert proposal.statement not in ctx
     assert "待确认命题" not in ctx
+
+
+def test_l1_lab_facts_outside_every_witness_table_still_reach_the_gate():
+    """l1-model-layer-coverage 7.1: an L1 fact nobody declared is kept for induction, not dropped."""
+    store = get_store()
+    rows = [
+        _obs("ANTHROPIC", "math_proof_benchmark", span="Claude solved 9 of 12 open lemma formalisations", n="a"),
+        _obs("OPENAI", "biology_agent_trial", span="the agent designed 3 candidate antibodies now in wet-lab tests",
+             n="b"),
+        _obs("GOOG", "cryptanalysis_eval", span="Gemini recovered keys on 2 of 5 reduced-round ciphers", n="c"),
+        _obs("ANTHROPIC", "enterprise_seat_mix", span="seat-based plans fell to 30% of new enterprise bookings",
+             n="d"),
+    ]
+    for o in rows:
+        store.save_observation(o)
+    # A share-price sentence is not a fact without a home: it must not pad the pool.
+    store.save_observation(_obs("ANTHROPIC", "share_move", span="Anthropic soared nearly 16% Monday.", n="e")
+                           .model_copy(update={"observation_type": "market"}))
+
+    pooled = induction.pool(store)
+    assert {r["metric"] for r in pooled} == {o.metric for o in rows}
+    fire, reason = induction.should_induce(pooled, CFG)
+    assert fire, reason

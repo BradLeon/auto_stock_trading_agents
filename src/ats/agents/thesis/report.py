@@ -15,6 +15,8 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .shapes import num
+
 STATE_ORDER = ("恶化", "增长放缓", "正常", "历史不足", "未覆盖", "只列证据")
 CAVEAT_NOTE = {"无": "", "口径变化": "口径变化", "一次性因素": "一次性因素", "数据局限": "数据局限"}
 
@@ -43,7 +45,7 @@ def _points(used: list) -> str:
     for item in (used or [])[-4:]:
         if isinstance(item, (list, tuple)) and len(item) == 2:
             period, value = item
-            shown.append(f"{period}: {value:.4g}" if isinstance(value, (int, float)) else f"{period}: {value}")
+            shown.append(f"{period}: {num(value)}" if isinstance(value, (int, float)) else f"{period}: {value}")
         else:
             shown.append(str(item))
     return "；".join(shown) or "—"
@@ -104,10 +106,10 @@ def sections(payload: dict) -> list[Section]:
         if any(r.get("question") for r in picked):
             tables.append(Table(["编号", "规则", "问题", "结果", "依据"],
                                 [[r["id"], _clean(r["label"]), r.get("question") or "—", r["outcome"],
-                                  _clean(r["basis"], 400)] for r in picked], caption))
+                                  _clean(r["basis"], 1200)] for r in picked], caption))
         else:
             tables.append(Table(["编号", "规则", "结果", "依据"],
-                                [[r["id"], _clean(r["label"]), r["outcome"], _clean(r["basis"], 400)] for r in picked],
+                                [[r["id"], _clean(r["label"]), r["outcome"], _clean(r["basis"], 1200)] for r in picked],
                                 caption))
     out.append(Section("二、规则结果（代码算出）", tables=tables))
 
@@ -115,10 +117,10 @@ def sections(payload: dict) -> list[Section]:
     tables = []
     questions = list(dict.fromkeys(i.get("question") or "其他" for i in indicators if not i.get("background")))
     for question in questions:
-        rows = [[i["key"], _state(i), _clean(i.get("criterion"), 120), _clean(i.get("basis"), 400), _points(i.get("used"))]
+        rows = [[i["key"], _state(i), _clean(i.get("criterion"), 120), _clean(i.get("basis"), 800), _points(i.get("used"))]
                 for i in indicators if not i.get("background") and (i.get("question") or "其他") == question]
         tables.append(Table(["指标", "判定", "恶化条件", "依据", "最近读数"], rows, question))
-    background = [[i["key"], _state(i), _clean(i.get("basis"), 400), _points(i.get("used"))]
+    background = [[i["key"], _state(i), _clean(i.get("basis"), 800), _points(i.get("used"))]
                   for i in indicators if i.get("background")]
     if background:
         tables.append(Table(["指标", "判定", "依据", "最近读数"], background, "背景读数（没有规则引用，只记录，不单独构成信号）"))
@@ -129,6 +131,7 @@ def sections(payload: dict) -> list[Section]:
 
     # 五、说明
     notes = [f"配置版本：{payload['config_digest']}" + (f"；上一期：{payload['previous_ref']}" if payload.get("previous_ref") else "；首期"),
+             "金额读数（收入、承诺、RPO 等）单位为美元，\"亿\"即亿美元；份额、费用率等比例读数按原始数值显示。",
              "竞品评测成绩的日期以首次采集为准，精度约一周；领先窗口按此计算。",
              "推理毛利的\"降价\"由 OpenRouter 标价与发布登记判断；老型号按今天的标价，假设上市后未改价。",
              "本报告只说明哪条预先写好的规则成立及依据，不含下单数量或目标仓位。"]

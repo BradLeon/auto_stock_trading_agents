@@ -61,6 +61,32 @@ def run_ending_latest(series: dict[str, float], step) -> list[tuple[str, float]]
     return [(key, series[key]) for key in keys]
 
 
+def num(value: float) -> str:
+    """A reading as a person reads it: 亿 for large amounts, thousands separated, else four significant digits."""
+    if abs(value) >= 1e8:
+        return f"{value / 1e8:,.1f} 亿"
+    if abs(value) >= 1e4:
+        return f"{value:,.0f}"
+    return f"{value:.4g}"
+
+
+def trail(points) -> str:
+    """'2026-06-30 273.0 亿 → 2026-09-30 216.0 亿'."""
+    return " → ".join(f"{period} {num(value)}" for period, value in points)
+
+
+def delta(earlier: float, later: float) -> str:
+    """'−57.0 亿（−20.9%）'; the percentage is left out when the base is zero."""
+    diff = later - earlier
+    sign = "+" if diff >= 0 else "−"
+    pct = f"（{sign}{abs(diff / earlier):.1%}）" if earlier else ""
+    return f"{sign}{num(abs(diff))}{pct}"
+
+
+def _have(run) -> str:
+    return f"（现有：{trail(run)}）" if run else ""
+
+
 def _empty(series: dict) -> Check:
     return Check(NONE, "没有任何已发布读数")
 
@@ -76,14 +102,14 @@ def consecutive_moves(series: dict[str, float], *, direction: int, periods: int,
     word, unit = ("上升" if direction > 0 else "下降"), UNITS[step]
     run = run_ending_latest(series, STEPS[step])
     if len(run) < periods + 1:
-        return Check(SHORT, f"判定需要连续 {periods + 1} 期，现有连续 {len(run)} 期", run)
+        return Check(SHORT, f"判定需要连续 {periods + 1} 期，现有连续 {len(run)} 期{_have(run)}", run)
     used = run[-(periods + 1):]
     floor = f"（每期幅度 ≥{minimum_move:.0%}）" if minimum_move else ""
     moved = all((later[1] - earlier[1]) * direction > abs(earlier[1]) * minimum_move
                 for earlier, later in pairwise(used))
     if moved:
-        return Check(BAD, f"连续 {periods} {unit}{word}{floor}", used)
-    return Check(OK, f"最近 {periods} {unit}没有连续{word}{floor}", used)
+        return Check(BAD, f"连续 {periods} {unit}{word}{floor}：{trail(used)}", used)
+    return Check(OK, f"最近 {periods} {unit}没有连续{word}{floor}：{trail(used)}", used)
 
 
 def latest_move(series: dict[str, float], *, direction: int, step: str = "quarter") -> Check:
@@ -93,10 +119,11 @@ def latest_move(series: dict[str, float], *, direction: int, step: str = "quarte
     word = "上升" if direction > 0 else "下降"
     run = run_ending_latest(series, STEPS[step])
     if len(run) < 2:
-        return Check(SHORT, f"需要相邻两期，现有连续 {len(run)} 期", run)
+        return Check(SHORT, f"需要相邻两期，现有连续 {len(run)} 期{_have(run)}", run)
     earlier, latest = run[-2], run[-1]
     moved = (latest[1] - earlier[1]) * direction > 0
-    return Check(BAD if moved else OK, f"{latest[0]} 比 {earlier[0]} " + (word if moved else f"没有{word}"), run[-2:])
+    return Check(BAD if moved else OK, f"{latest[0]} 比 {earlier[0]} " + (word if moved else f"没有{word}")
+                 + f"：{trail(run[-2:])}，变化 {delta(earlier[1], latest[1])}", run[-2:])
 
 
 def growth_slowing(series: dict[str, float], *, step: str = "quarter", flat_counts: bool = False) -> Check:
@@ -105,13 +132,13 @@ def growth_slowing(series: dict[str, float], *, step: str = "quarter", flat_coun
         return _empty(series)
     run = run_ending_latest(series, STEPS[step])
     if len(run) < 3:
-        return Check(SHORT, f"比较两个环比增速需要连续 3 期，现有连续 {len(run)} 期", run)
+        return Check(SHORT, f"比较两个环比增速需要连续 3 期，现有连续 {len(run)} 期{_have(run)}", run)
     (_, a), (_, b), (_, c) = run[-3:]
     if a <= 0 or b <= 0:
         return Check(SHORT, "基数为零或负数，增速没有意义", run[-3:])
     before, now = b / a - 1, c / b - 1
     bad = now <= before if flat_counts else now < before
-    return Check(BAD if bad else OK, f"环比增速 {before:+.1%} → {now:+.1%}", run[-3:])
+    return Check(BAD if bad else OK, f"环比增速 {before:+.1%} → {now:+.1%}（{trail(run[-3:])}）", run[-3:])
 
 
 def growth_by_span(series: dict[str, float], *, spans=((1, "环比"), (2, "半年"), (4, "同比"))) -> Check:
@@ -151,10 +178,11 @@ def drop_widening(series: dict[str, float], *, step: str = "quarter") -> Check:
         return _empty(series)
     run = run_ending_latest(series, STEPS[step])
     if len(run) < 3:
-        return Check(SHORT, f"比较两个单季变化需要连续 3 期，现有连续 {len(run)} 期", run)
+        return Check(SHORT, f"比较两个单季变化需要连续 3 期，现有连续 {len(run)} 期{_have(run)}", run)
     (_, a), (_, b), (_, c) = run[-3:]
     before, now = b - a, c - b
-    return Check(BAD if now < 0 and now < before else OK, f"单季变化 {before:+g} → {now:+g}", run[-3:])
+    return Check(BAD if now < 0 and now < before else OK,
+                 f"单季变化 {delta(a, b)} → {delta(b, c)}（{trail(run[-3:])}）", run[-3:])
 
 
 def above_history(series: dict[str, float], *, periods: int = 2, minimum_history: int = 1,
@@ -165,11 +193,13 @@ def above_history(series: dict[str, float], *, periods: int = 2, minimum_history
     run = run_ending_latest(series, STEPS[step])
     earlier = [value for key, value in sorted(series.items()) if len(run) >= periods and key < run[-periods][0]]
     if len(run) < periods or len(earlier) < minimum_history:
-        return Check(SHORT, f"需要最近连续 {periods} 期和此前至少 {minimum_history} 期，现有共 {len(series)} 期", run)
+        return Check(SHORT, f"需要最近连续 {periods} 期和此前至少 {minimum_history} 期，现有共 {len(series)} 期"
+                            f"{_have(sorted(series.items()))}", run)
     middle = median(earlier)
     above = all(value > middle for _, value in run[-periods:])
     return Check(BAD if above else OK,
-                 f"此前各期中位数 {middle:.2f}，最近 {periods} 期" + ("都高于" if above else "没有都高于"), run[-periods:])
+                 f"此前各期中位数 {num(middle)}，最近 {periods} 期" + ("都高于" if above else "没有都高于")
+                 + f"：{trail(run[-periods:])}", run[-periods:])
 
 
 def window_mean_drop(weekly: dict[str, float], *, weeks: int = 4, minimum_drop: float = 0.0) -> Check:
@@ -199,7 +229,9 @@ def fall_by_span(series: dict[str, float],
             earlier = quarter_before(earlier)
         if earlier in series:
             fell = series[latest] < series[earlier]
-            return Check(BAD if fell else OK, f"按{name}口径：{latest} 比 {earlier} " + ("下降" if fell else "没有下降"),
+            return Check(BAD if fell else OK, f"按{name}口径：{latest} 比 {earlier} " + ("下降" if fell else "没有下降")
+                         + f"：{trail([(earlier, series[earlier]), (latest, series[latest])])}，"
+                           f"变化 {delta(series[earlier], series[latest])}",
                          [(earlier, series[earlier]), (latest, series[latest])])
     return Check(SHORT, "最新一期没有可比的环比、半年或同比读数", [(latest, series[latest])])
 
@@ -213,7 +245,8 @@ def deflation_accelerating(index: dict[str, float]) -> Check:
         return Check(SHORT, f"比较两个月度跌幅需要连续 3 个整月，现有 {len(run)} 个", run)
     (_, a), (_, b), (_, c) = run[-3:]
     before, now = b / a - 1, c / b - 1
-    return Check(BAD if now < 0 and now < before else OK, f"月环比 {before:+.1%} → {now:+.1%}", run[-3:])
+    return Check(BAD if now < 0 and now < before else OK, f"月环比 {before:+.1%} → {now:+.1%}（{trail(run[-3:])}）",
+                 run[-3:])
 
 
 def new_high(series: dict[str, float]) -> Check:
@@ -225,7 +258,9 @@ def new_high(series: dict[str, float]) -> Check:
     latest = max(series)
     best_before = max(v for k, v in series.items() if k != latest)
     holds = series[latest] > best_before
-    return Check(BAD if holds else OK, f"{latest} {series[latest]:g}，此前最高 {best_before:g}", sorted(series.items()))
+    best_at = max((k for k in series if k != latest), key=lambda k: series[k])
+    return Check(BAD if holds else OK, f"{latest} {num(series[latest])}，此前最高 {best_at} {num(best_before)}",
+                 sorted(series.items()))
 
 
 def majority_lost(standing: dict[str, bool | None]) -> Check:

@@ -91,3 +91,6 @@
 - 测试 `tests/test_thesis_monitor.py` 19 项；连同 thesis 其余测试与运维看板测试共 131 项通过。
   `test_architecture_guards.py::test_the_guard_passes_on_the_current_tree…` 失败于 `agents/layer/layer_review.py` 引用
   `ats.data.sources.l1_lab_readings`，与本组无关，未改动。
+- 4.2 用户 12-09 反馈：格式可以，但依据缺数字。已改：各形状的依据写出所用读数与变化量（例如 R6"新增年化收入环比下降：
+  2026-06-30 273.0 亿 → 2026-09-30 216.0 亿，变化 −56.9 亿（−20.9%）"），历史不足时列出现有读数；规则依据带上所引指标的完整依据；
+  金额按"亿"显示并在说明中注明单位为美元。两份样例已重新生成。

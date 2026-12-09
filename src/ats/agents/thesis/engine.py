@@ -276,7 +276,8 @@ def evaluate_rule_condition(condition: Any, indicators: dict[str, IndicatorResul
             outcome = HOLDS if condition.state == "normal" else FAILS
         else:
             outcome = UNDECIDED
-        return outcome, f"{found.key}：{found.shown}"
+        detail = " ".join(found.basis.split())
+        return outcome, f"{found.key}：{found.shown}" + (f"（{detail}）" if detail else "")
     if kind in ("any_of", "all_of", "first_covered"):
         parts = [evaluate_rule_condition(part, indicators, reader, reduces) for part in condition.parts]
         if kind == "first_covered":

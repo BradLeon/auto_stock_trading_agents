@@ -94,6 +94,35 @@ def _regime(store) -> dict:
     return {"regime_risk_state": payload.get("risk_state") or getattr(review, "risk_state", None)}
 
 
+def _thesis_runs(state, store) -> dict[str, dict]:
+    """symbol -> the thesis-monitor run frozen in this cycle's snapshot (empty when none or unreadable)."""
+    try:
+        from ..decision.signal_response import frozen_monitor_runs
+
+        runs = frozen_monitor_runs(store, getattr(state, "research_snapshot", None) or {})
+    except Exception as exc:  # noqa: BLE001 - the journal observes; a missing basis is not worth a failed row
+        log.warning("thesis basis unavailable: %s", exc)
+        return {}
+    return {str((r["payload"] or {}).get("entity") or r["scope"].partition(":")[2]).upper(): r for r in runs}
+
+
+def thesis_basis(decision, run: dict | None, responses: list[dict] | None) -> dict:
+    """The monitor evidence a trade rests on (ant-decision-integration 6.1): projection id, the rules that hold in
+    the trade's direction with their basis (which carries the readings and changes), and the Chief's responses."""
+    if not run:
+        return {}
+    from ..schemas.decision import is_increasing_action
+
+    p = run.get("payload") or {}
+    kinds = ("add",) if is_increasing_action(decision.action) else ("exit", "reduce")
+    rules = [{"id": r["id"], "kind": r["kind"], "outcome": r["outcome"], "basis": r.get("basis", "")}
+             for r in p.get("rules") or [] if r.get("kind") in kinds and r.get("outcome") in ("成立", "满足")]
+    return {"monitor_ref": run["projection_id"], "run_date": p.get("run_date", ""),
+            "conclusion": p.get("conclusion", ""), "review_point": bool(p.get("review_point")),
+            "rules": rules,
+            "responses": [r for r in responses or [] if str(r.get("symbol", "")).upper() == decision.symbol]}
+
+
 def record_intents(state, *, store=None) -> list[str]:
     """Write one journal_entries row per proposed decision. Returns the entry_ids.
 
@@ -118,6 +147,7 @@ def record_intents(state, *, store=None) -> list[str]:
     # approval path for something we already know.
     marks = {p.symbol: p.market_price for p in getattr(state.portfolio, "positions", [])
              or [] if p.market_price}
+    thesis = _thesis_runs(state, store)
 
     for i, d in enumerate(state.decisions):
         try:
@@ -147,6 +177,7 @@ def record_intents(state, *, store=None) -> list[str]:
                 planned_risk_usd=risk_usd, risk_unit_source=unit,
                 rationale=d.rationale, ev_expected_move_pct=em,
                 risk_notes=list(state.risk_notes or []),
+                thesis_basis=thesis_basis(d, thesis.get(d.symbol), state.signal_responses),
                 **regime, **_evidence(store, d.symbol, label),
             ))
             ids.append(entry_id)

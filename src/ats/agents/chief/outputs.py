@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from ...schemas.decision import Action, normalize_action
+from ...schemas.decision import Action, SignalResponse, normalize_action
 
 
 class DecisionView(BaseModel):
@@ -115,3 +115,6 @@ class ChiefOutput(BaseModel):
     decisions: list[DecisionView] = Field(default_factory=list)
     option_actions: list[OptionAction] = Field(
         default_factory=list, description="advice on held option positions only; executed by hand")
+    signal_responses: list[SignalResponse] = Field(
+        default_factory=list,
+        description="one entry per exit rule listed under 必须表态 in the thesis-monitor block; empty otherwise")

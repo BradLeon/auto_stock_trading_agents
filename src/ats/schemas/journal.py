@@ -159,6 +159,8 @@ class JournalEntry(BaseModel):
 
     # ── 关卡 ───────────────────────────────────────────
     risk_notes: list[str] = Field(default_factory=list)   # 仓位被削减/拦截的理由（逐条）
+    # 论点监测依据（ant-decision-integration 6.1）：监测投影、成立的规则及其依据读数、主理人的表态；无监测为空
+    thesis_basis: dict = Field(default_factory=dict)
     approval: ApprovalDivergence | None = None             # 人审的完整裁决与分歧记录
 
     # ── 结果（执行后回填，**不得触碰上面的计划**）───────────

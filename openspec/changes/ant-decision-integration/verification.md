@@ -46,3 +46,49 @@ TWS 未连（7496 拒绝连接），按 12-08 风控日报的正股持仓重建�
 ### 定向测试
 `tests/test_risk_event_windows.py` 9 项；风控 / 订单审查 / 层拆分 / 谱系相关共 67 项通过（代码改完后）；配置写入后
 相关 27 项中 26 项通过，`test_config_lineage_content_hash[sectors/ai_hardware.yaml]` 为既有失败（合并前 HEAD 同样失败）。
+
+## 第 1、2、3、6 组：主理人接入论点监测（2026-12-10）
+
+### 1.1 快照可选类别（已勾）
+- `decision_profiles.yaml` 的 `optional_categories.ai_hardware` 加 `thesis_monitor`（在 `profiles` 之外，档案哈希不变，
+  测试对比 HEAD 版本）。`assemble.thesis_reviews`：`config/thesis/` 下每个标的取最新一份监测投影，已发布、不晚于本轮截止、
+  不超过 8 天才冻结进 `optional_items`；过期写进 `optional_excluded`（标 `category: thesis_monitor`），不计缺口、不阻断。
+- 主理人上下文新增「持仓论点监测（可选类别）」块：结论、复核点、加仓禁止、信号、优先级说明、规则结果、成立规则的依据、
+  恶化指标读数、仓位档位；模型解释作附注；复核点上成立的退出规则列为"必须表态"。
+- 测试 `tests/test_chief_thesis_monitor.py`（6 项）：有效时可见、过期不进快照且不阻断、晚于截止不读、只有复核点的退出要求表态、
+  档案哈希不变。架构守卫允许 chief 读 `thesis_monitor`（读取方授权本就含 fundamental 生产者）。
+
+### 1.2 / 3.3 主理人 skill（已改，未勾）
+- `skills/chief/SKILL.md`：信号层级新增第 5 条（只有复核点可行动、退出必须表态、降档 / 记录待复核的区别、加仓禁止、档位一次只跨一档、
+  同一读数不重复计数）；持仓复查须引用监测；有监测标的的 `invalidation` 须引用退出规则编号。
+- 验证需要用合成快照让主理人真实跑，等用户批准请求数。
+
+### 2.1 / 2.2 表态关口（已勾）
+- `schemas/decision.SignalResponse`（标的、规则编号、propose / decline、理由）；主理人输出 `signal_responses` 可选，旧输出照常校验。
+- `decision/signal_response.py`：从快照冻结的监测投影取复核点上成立的退出规则；缺表态、propose 却没有该标的的减仓 / 清仓单、
+  decline 理由少于 15 字、有监测标的的订单 `invalidation` 没引用 E 编号，都列为缺失。
+- `graph/chief.py`：`chief_decide` / `chief_revise` / `boss_revise` → `signal_gate` → `risk_gate`。缺失时退回 `chief_revise`
+  （`decide.revise_after_signal_gate` 把缺失写进提示），不进风控；退回次数与风控驳回合计受 `max_risk_rounds` 限制，用尽转人工复核
+  （先建周期行）。表态随修订理由落库，No Action 写进不行动理由。
+- **开关**：`decision_profiles.yaml` 的 `thesis_signal_gate.enabled`，现为 `false`——只在修订理由与风控备注里记下"本会退回"，
+  不退回。原因：主目录代码由定时任务直接运行，按设计的迁移顺序，关口要在 2.3 合成回放验证后再打开。
+- 测试 `tests/test_thesis_signal_gate.py`（14 项）：缺表态被退回且不进风控、有理由通过、非复核点不要求表态、退回计入修订上限、
+  无主理人的种子运行放行、修订提示写明缺失、表态随修订落库、只读快照冻结的投影、开关关闭时只记录、开关默认关闭。
+
+### 3.1 档位（已勾）
+- `schemas/thesis.Tiers`（observe < standard < target）；`config.load_thesis_config` 在声明了 `tiers` 时按
+  `risk.yaml instruments.<SYM>.layer_key` 的层静态上限校验，超限加载失败并写明档位。未声明时配置摘要不变（仍为 12-09 两次运行的
+  `cf68cd144b2f1c9e`）。测试 `tests/test_thesis_tiers.py`（4 项）。与设计稿的差异：L1 静态上限已于 12-07 由 10% 提到 15%。
+- 3.2 档位数值待用户定。
+
+### 6.1 交易日志（已勾）
+- `journal_entries` 新增可空列 `thesis_basis_json`（启动时自动加列）：监测投影、与订单方向一致的成立规则（减仓看 exit/reduce，
+  加仓看 add）及其依据（依据里有读数与变化量）、主理人对该标的的表态。测试 2 项（降档交易落库含规则编号与读数；无监测为空）。
+
+### 6.2 文档（已改，待用户确认）
+- `docs/ARCHITECTURE.md` §10.1 新增可选类别说明，§10.2 新增表态关口（第 5 条）与交易日志、档位（第 6 条）；`risk.yaml` 注释说明退出信号
+  不是风控规则、档位与层上限的关系。
+
+### 定向测试
+主理人 / 论点 / 日志 / 解禁 / 架构守卫 / 看板共 358 项通过；2 项失败为既有：`test_chief::test_run_chief_cli_executes_when_decisions`
+（测试夹具缺 `L2_cloud`、`L5_chip_design` 层，`layer_split` 校验报错，approval_cli 同因）与架构守卫（`layer_review.py` 引用数据源）。

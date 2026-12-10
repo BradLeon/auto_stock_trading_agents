@@ -59,6 +59,7 @@ ALLOWED_CROSS_ROLE_READS: dict[str, tuple[str, ...]] = {
     "chief": ("layer_analysis", "information_brief", "sector_allocation",
               "fundamental_expectation_update", "fundamental_event_review",
               "fundamental_material_review",          # event-impact-routing: optional category
+              "thesis_monitor",                       # ant-decision-integration: optional category
               "macro_review", "technical_review"),
 }
 

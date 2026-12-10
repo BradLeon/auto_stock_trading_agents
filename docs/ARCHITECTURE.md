@@ -718,6 +718,12 @@ projection ID、content hash、as-of 和新鲜度状态，以及这次决策读�
 重大事件评审、层次分析的风险命题 / 论点外冲击 / 补认领、以及行业配置中引用这些命题或冲击编号的 `downgrade_reasons`
 归在一个「事件簇」标题下，并标明各自认领的成分编号。Chief skill 写明：同一事件簇的多份评估是一件事的不同部分，不得重复计算。
 
+**可选类别：持仓论点监测（ant-decision-integration）。** 同一处登记 `thesis_monitor: thesis_monitor`。快照构建时，
+对 `config/thesis/` 下每个有监测配置的标的取最新一份监测投影：已发布、不晚于本轮截止时间、距今不超过 8 天（覆盖两次
+周六运行的间隔），才冻结进 `optional_items`；过期的写进 `optional_excluded`，不计缺口、不阻断周期。Chief 上下文的
+「持仓论点监测（可选类别）」块（`assemble.thesis_block`）只列规则结果、复核点、加仓禁止、信号优先级、恶化指标的读数
+与仓位档位；模型解释只作附注。复核点上成立的退出规则在块末列为"必须表态"。
+
 ### 10.2 Revision 和风控
 
 1. `decision_revision` 内容不可变，新版本必须引用 `parent_revision` 和修订原因。
@@ -725,7 +731,17 @@ projection ID、content hash、as-of 和新鲜度状态，以及这次决策读�
 3. 确定性风险引擎负责 pass/fail 和交易前后指标；Risk Agent 只负责解释、聚合冲突和生成结构化边界。
 4. Risk 提出的数量裁剪或替代方案是 counterproposal，由 Chief 接受后生成新 revision。
 5. 默认最多 3 轮自动修订；超过后进入 `manual_review`，不进入 Boss 或 Trader。
-6. 行业层限额按**归层比例**计算：多数标的整只归一层（`instruments.<代码>.layer_key`）；按业务拆层的标的声明
+   **表态关口**（ant-decision-integration D1，`graph/chief.py::signal_gate`，检查在 `decision/signal_response.py`）
+   在 `chief_decide` / `chief_revise` / `boss_revise` 与 `risk_gate` 之间：读本轮快照冻结的监测投影，复核点上成立的
+   每条退出规则都要在修订的 `signal_responses` 里有表态——同一修订里该标的的减仓或清仓订单（`propose`），或至少 15 字
+   的不执行理由（`decline`）；有监测的标的，其订单的 `invalidation` 须引用退出规则编号。缺了退回 Chief，不进风控，
+   退回次数与风控驳回一起计入修订上限。检查是确定性的，不改写提案；它不是风控规则，风控的输入边界不变。表态随修订的
+   理由落库，No Action 时写进不行动理由。开关在 `decision_profiles.yaml` 的 `thesis_signal_gate.enabled`，关闭时
+   只在修订理由里记下"本会退回"的内容。
+6. 交易日志（`journal_entries.thesis_basis_json`）为有监测的标的记下监测投影、与订单方向一致的成立规则及其依据
+   （依据里有读数与变化量）和主理人的表态；监测配置的仓位档位（`config/thesis/<SYM>.yaml` 的 `tiers`）加载时不得
+   超过该标的所属层的静态上限，Chief 因监测信号的增减按档位一次只跨一档。
+7. 行业层限额按**归层比例**计算：多数标的整只归一层（`instruments.<代码>.layer_key`）；按业务拆层的标的声明
    `layer_split`（2026-12-07 起 GOOG：L1 30%、L2 50%、L5 20%），持仓市值按比例计入各层。层静态上限见
    `risk.yaml` 的 `sector_layer_caps`（L1 15%），有效上限随行业配置结论只下调（超配 1.0、标配 0.6、低配 0.3）。
    行业配置的名称列表按同一比例在各层列出多层成员，不推出持仓上限。

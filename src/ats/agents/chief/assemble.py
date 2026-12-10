@@ -72,9 +72,12 @@ def build(*, projection_manifest=None, query_plan=None, account=None,
     ctx.blocks["研究快照（六类投影）"] = projection_context_block(detail, focus=fundamental_focus,
                                                                  at=ctx.as_of)
     ctx.blocks["层级调仓提示（只提示）"] = rebalance_block(store, detail, ctx.as_of)
-    if snapshot.optional_detail or snapshot.optional_excluded:
-        ctx.blocks["重大事件评审（可选类别）"] = material_block(snapshot)
-    ctx.blocks["事件簇对齐"] = event_alignment_block(store, detail, snapshot.optional_detail)
+    if material := material_block(snapshot):
+        ctx.blocks["重大事件评审（可选类别）"] = material
+    if thesis := thesis_block(snapshot, at=ctx.as_of):
+        ctx.blocks["持仓论点监测（可选类别）"] = thesis
+    ctx.blocks["事件簇对齐"] = event_alignment_block(
+        store, detail, [d for d in snapshot.optional_detail if d.get("role") == MATERIAL_ROLE])
     if calendar := calendar_notice_block(read.cutoff if read else ctx.as_of):
         ctx.blocks["日历事件（只显示）"] = calendar
     ctx.blocks["战绩反馈"] = _track_record_block(store, history)
@@ -614,10 +617,132 @@ def build_chief_snapshot(store, *, at=None,
             for d in included]
         snapshot.optional_excluded = excluded
         snapshot.optional_detail = included
+    if "thesis_monitor" in optional_categories():
+        included, excluded = thesis_reviews(store, at=at, symbols=thesis_symbols())
+        snapshot.optional_items += [SnapshotItem(
+            task_id=THESIS_ROLE, agent_role=THESIS_ROLE, category="thesis_monitor",
+            projection_id=d["projection_id"], content_hash=d["content_hash"], as_of=d["as_of"],
+            reusable=True, reason="reusable", scope_kind="entity", scope_id=d["scope"].partition(":")[2])
+            for d in included]
+        snapshot.optional_excluded += excluded
+        snapshot.optional_detail += included
     return snapshot, detail
 
 
 MATERIAL_ROLE = "fundamental_material_review"
+THESIS_ROLE = "thesis_monitor"
+# ant-decision-integration D6: a monitor run stays readable for 8 days — it covers the gap between two Saturday runs
+THESIS_VALID_SECONDS = 8 * 86_400
+
+
+def thesis_symbols() -> list[str]:
+    """Symbols with a holding-thesis monitor config (config/thesis/<SYM>.yaml)."""
+    from ...config import REPO_ROOT
+
+    return sorted(p.stem.upper() for p in (REPO_ROOT / "config" / "thesis").glob("*.yaml"))
+
+
+def thesis_reviews(store, *, at=None, symbols=()) -> tuple[list[dict], list[dict]]:
+    """Valid holding-thesis monitor runs for the snapshot, and the ones left out with the reason.
+
+    Valid = published, reusable at `at`, not newer than `at`, and at most 8 days old. An expired one is named in the
+    detail and never blocks the cycle (spec decision/research-snapshot).
+    """
+    from datetime import datetime, timezone
+
+    from ...agent.task_projection import ProjectionScope, reuse_decision
+    from ...workflow.read_scope import ReadUnavailable
+
+    stamp = at or datetime.now(timezone.utc)
+    included, excluded = [], []
+    for symbol in symbols:
+        scope = ProjectionScope(kind="entity", id=symbol)
+        try:
+            row = _latest_row(store, role=THESIS_ROLE, scope=scope)
+        except (ReadUnavailable, PermissionError) as exc:
+            excluded.append({"category": "thesis_monitor", "scope": scope.key, "projection_id": "",
+                             "reason": f"unreadable: {exc}"})
+            continue
+        if row is None:
+            continue
+        envelope = _envelope_from_row(row, scope)
+        ok, reason = reuse_decision(envelope, scope=scope, at=stamp)
+        age = (stamp - datetime.fromisoformat(envelope.as_of)).total_seconds()
+        if not ok or age < 0 or age > THESIS_VALID_SECONDS:
+            excluded.append({"category": "thesis_monitor", "scope": scope.key, "projection_id": envelope.projection_id,
+                             "reason": reason if not ok else "过期（超过 8 天）" if age > 0 else "晚于本轮截止时间"})
+            continue
+        included.append({"task_id": THESIS_ROLE, "role": THESIS_ROLE, "scope": scope.key,
+                         "status": "fresh", "projection_id": envelope.projection_id,
+                         "content_hash": envelope.content_hash, "as_of": envelope.as_of,
+                         "payload": envelope.payload})
+    return included, excluded
+
+
+def actionable_exits(optional_detail: list[dict]) -> dict[str, list[str]]:
+    """symbol -> exit rule ids that hold at a review point (the only exit signals the Chief must answer)."""
+    out: dict[str, list[str]] = {}
+    for d in optional_detail:
+        p = d.get("payload") or {}
+        if d.get("role") != THESIS_ROLE or not (p.get("review_point") and p.get("exit_signal")):
+            continue
+        ids = [r["id"] for r in p.get("rules") or [] if r.get("kind") == "exit" and r.get("outcome") == "成立"]
+        if ids:
+            out[str(p.get("entity") or d["scope"].partition(":")[2]).upper()] = ids
+    return out
+
+
+def _tiers_line(symbol: str) -> str:
+    """The symbol's position tiers (config/thesis/<SYM>.yaml `tiers`), or "" when none are declared."""
+    from ...config import load_thesis_config
+
+    try:
+        tiers = load_thesis_config(symbol).tiers
+    except Exception as exc:  # noqa: BLE001 - a broken config is stated, never fatal to the cycle
+        return f"- 仓位档位：配置不可读（{str(exc)[:120]}）"
+    if tiers is None:
+        return ""
+    return (f"- 仓位档位：观察仓 {tiers.observe:.1%} · 标准仓 {tiers.standard:.1%} · 目标仓 {tiers.target:.1%}"
+            "（因监测信号增减时以档位为 target_weight，一次只跨一档）")
+
+
+def thesis_block(snapshot, *, at=None) -> str:
+    """D6: rule outcomes, review point, no-add window and a reading summary; the model's notes only as an aside."""
+    lines: list[str] = []
+    for d in snapshot.optional_detail:
+        if d.get("role") != THESIS_ROLE:
+            continue
+        p = d.get("payload") or {}
+        lines.append(f"### {p.get('entity')} · {p.get('run_date')} · 结论：{p.get('conclusion')}"
+                     f"{_age(d.get('as_of'), at)}（{d['projection_id']}）")
+        lines.append(f"- 复核点：{'是（' + '；'.join(p.get('review_reasons') or []) + '）' if p.get('review_point') else '否（信号只记录，不可行动）'}")
+        lines.append(f"- 加仓禁止：{'是（' + '；'.join(p.get('no_add_reasons') or []) + '）' if p.get('no_add') else '否'}")
+        lines.append(f"- 信号：退出 {'有' if p.get('exit_signal') else '无'} · 减仓 {p.get('reduce_signal')}"
+                     f"{'（' + '、'.join(p.get('reduce_questions') or []) + '）' if p.get('reduce_questions') else ''}"
+                     f" · 加仓条件 {'全部满足' if p.get('add_signal') else '未全部满足'}")
+        if p.get("priority_note"):
+            lines.append(f"- 信号优先级：{p['priority_note']}")
+        lines.append("- 规则结果：" + "；".join(f"{r['id']}（{r.get('label') or r['kind']}）{r['outcome']}"
+                                              for r in p.get("rules") or []))
+        for r in p.get("rules") or []:
+            if r.get("outcome") in ("成立", "满足") and r.get("basis"):
+                lines.append(f"  - {r['id']} 依据：{str(r['basis'])[:400]}")
+        bad = [i for i in p.get("indicators") or [] if i.get("verdict") == "恶化"]
+        if bad:
+            lines.append("- 恶化的指标：" + "；".join(f"{i['key']}：{str(i.get('basis') or '')[:200]}" for i in bad))
+        if tiers := _tiers_line(str(p.get("entity") or "")):
+            lines.append(tiers)
+        narration = p.get("narration") or {}
+        if narration.get("summary"):
+            lines.append(f"- （附注，模型解释，不改变上面的判定）{narration['summary']}")
+    exits = actionable_exits(snapshot.optional_detail)
+    if exits:
+        lines.append("")
+        lines.append("**必须表态**：" + "；".join(f"{s} 的 {'、'.join(ids)}" for s, ids in exits.items())
+                     + "。在 signal_responses 里逐条给出减仓 / 清仓提案或不执行的理由，缺了修订会被退回。")
+    lines += [f"- 未纳入 {x['scope']} {x.get('projection_id') or ''}：{x['reason']}"
+              for x in snapshot.optional_excluded if x.get("category") == "thesis_monitor"]
+    return "\n".join(lines)
 
 
 def optional_categories(profile_id: str = "ai_hardware") -> dict[str, str]:
@@ -898,8 +1023,9 @@ def material_block(snapshot) -> str:
     lines = [f"- {d['role']} [{d['scope']}] fresh · {d['projection_id']} sha256={d['content_hash']} · "
              + json.dumps({k: v for k, v in (d.get("payload") or {}).items() if k not in _BOOKKEEPING},
                           ensure_ascii=False)
-             for d in snapshot.optional_detail]
-    lines += [f"- 未纳入 {x['scope']} {x.get('projection_id') or ''}：{x['reason']}" for x in snapshot.optional_excluded]
+             for d in snapshot.optional_detail if d.get("role") == MATERIAL_ROLE]
+    lines += [f"- 未纳入 {x['scope']} {x.get('projection_id') or ''}：{x['reason']}" for x in snapshot.optional_excluded
+              if x.get("category", "fundamental_material") == "fundamental_material"]
     return "\n".join(lines)
 
 

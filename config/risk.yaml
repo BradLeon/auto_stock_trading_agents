@@ -126,6 +126,9 @@ directive:
 # 第 27/48/62/76 天，见 openspec/changes/ant-data-onboarding/verification.md「16.3 解禁日」）。
 # 窗口宽度由用户 2026-12-08 定为前 3 天、后 2 天（规格原值前后各 7 天会把 12-08 至 02-09 几乎全部封住）。
 # 按财报发布日相对计算的批次（FY26、Q1、Q2）待财报日公布后再登记。
+# 持仓论点监测的退出信号**不是**风控规则：风控不读研究投影（agent/risk-officer-inputs）。表态检查在主理人与风控之间的
+# 表态关口（ant-decision-integration D1，开关见 config/workflow/decision_profiles.yaml thesis_signal_gate）；监测配置
+# 的仓位档位（config/thesis/<SYM>.yaml tiers）加载时不得超过本文件的层静态上限，风控仍按有效上限审查，取更严者。
 event_windows:
   ANT:
     lockups:

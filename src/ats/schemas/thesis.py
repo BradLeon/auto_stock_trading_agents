@@ -328,6 +328,26 @@ class Discipline(_Closed):
     note: str = ""
 
 
+class Tiers(_Closed):
+    """Position tiers as target portfolio weights (ant-decision-integration D3). A signal moves one tier at a time.
+
+    Checked against the layer's static cap when the config loads (`config.load_thesis_config`); Risk still reviews
+    against the effective cap (static cap × layer stance), and the stricter of the two binds.
+    """
+    observe: float = Field(gt=0, le=1, description="观察仓")
+    standard: float = Field(gt=0, le=1, description="标准仓")
+    target: float = Field(gt=0, le=1, description="目标仓")
+
+    @model_validator(mode="after")
+    def _ascending(self):
+        if not self.observe < self.standard < self.target:
+            raise ValueError("tiers must ascend: observe < standard < target")
+        return self
+
+    def items(self) -> list[tuple[str, float]]:
+        return [("observe", self.observe), ("standard", self.standard), ("target", self.target)]
+
+
 class ThesisConfig(_Closed):
     version: int = Field(ge=1)
     symbol: str
@@ -337,6 +357,7 @@ class ThesisConfig(_Closed):
     priority: Priority
     discipline: Discipline = Discipline()
     competitor_labs: list[str] = Field(min_length=1)
+    tiers: Tiers | None = None
 
     def indicators(self) -> dict[str, Indicator]:
         return {i.key: i for q in self.questions for i in q.indicators}
@@ -356,7 +377,9 @@ class ThesisConfig(_Closed):
 
     def digest(self) -> str:
         """Version hash recorded with every run (canonical JSON of the validated config)."""
-        canonical = json.dumps(self.model_dump(mode="json"), ensure_ascii=False, sort_keys=True)
+        # tiers are decision sizing, not monitoring: a config without them keeps the digest it always had
+        canonical = json.dumps(self.model_dump(mode="json", exclude={"tiers"} if self.tiers is None else None),
+                               ensure_ascii=False, sort_keys=True)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
     @model_validator(mode="after")

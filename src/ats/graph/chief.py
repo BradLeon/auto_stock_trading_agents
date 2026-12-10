@@ -159,7 +159,8 @@ def chief_decide(state: ChiefDecisionState) -> dict:
     if not result.decisions:
         print("   (无行动 — 零决策)")
     return {"summary": result.summary, "decisions": result.decisions, "proposed_at": _now(),
-            "chief_reasoning": result.reasoning, "option_actions": result.option_actions}
+            "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
+            "signal_responses": result.signal_responses}
 
 
 @decision_read("risk")
@@ -356,7 +357,7 @@ def _revision_rationale(state: ChiefDecisionState):
     """The revision's rationale: the card summary, plus — when a Chief reasoned — the full
     reasoning, option advice and an audit of the references against this round's snapshot.
     References are recorded, never enforced: a gap is noted for review, not a refusal."""
-    if not (state.chief_reasoning or state.option_actions):
+    if not (state.chief_reasoning or state.option_actions or state.signal_responses):
         return state.summary or ""
     known = {item.get("projection_id") for item in state.research_snapshot.get("items") or []}
     cited: list[str] = []
@@ -367,6 +368,10 @@ def _revision_rationale(state: ChiefDecisionState):
         cited.extend(part)
     return {"summary": state.summary or "", "reasoning": state.chief_reasoning,
             "option_actions": state.option_actions,
+            **({"signal_responses": state.signal_responses,
+                "signal_monitor_refs": state.signal_detail.get("monitor_refs", [])} if state.signal_responses else {}),
+            **({"signal_gate_would_send_back": state.signal_detail["would_send_back"]}
+               if state.signal_detail.get("would_send_back") else {}),
             "reference_audit": {
                 "unknown": sorted({r for r in cited if r not in known}),
                 "orders_without_references": [d.symbol for d in state.decisions
@@ -508,8 +513,12 @@ def persist_decision(state: ChiefDecisionState) -> dict:
         from ..decision.snapshot import record_no_action
         from ..decision.state import CycleStatus
 
+        reason = state.summary or "无行动决策"
+        if state.signal_responses:
+            reason += "\n退出信号表态：" + "；".join(
+                f"{r.get('symbol')} {r.get('rule_id')} {r.get('response')}：{r.get('reason')}" for r in state.signal_responses)
         changed = record_no_action(
-            repo, state.cycle_id, reason=state.summary or "无行动决策",
+            repo, state.cycle_id, reason=reason,
             actor="chief", created_at=_proposed_at(state))
         if changed:
             _consume_scores(state)
@@ -589,7 +598,7 @@ def route_after_persist(state: ChiefDecisionState) -> str:
         return "review"
     if review.verdict == "approved":
         return "review"
-    if state.risk_round >= state.max_risk_rounds:
+    if state.risk_round + state.signal_rounds >= state.max_risk_rounds:
         return "manual_review"
     return "revise"
 
@@ -604,6 +613,8 @@ def chief_revise(state: ChiefDecisionState) -> dict:
     """
     from ..schemas.decision import is_increasing_action
 
+    if state.signal_gate_missing:
+        return _revise_after_signal_gate(state)
     review = state.risk_review
     if state.decide and state.use_llm and review is not None:
         from ..agents.chief import decide
@@ -616,7 +627,7 @@ def chief_revise(state: ChiefDecisionState) -> dict:
         return {"summary": result.summary, "decisions": result.decisions,
                 "approved_decisions": [], "parent_revision_no": state.revision_no or None,
                 "proposed_at": _now(), "chief_reasoning": result.reasoning,
-                "option_actions": result.option_actions,
+                "option_actions": result.option_actions, "signal_responses": result.signal_responses,
                 "risk_notes": list(state.risk_notes)
                 + [f"chief_revise: 主理人按第 {state.risk_round} 轮风控驳回重新决策"]}
     revised: list[TradeDecision] = []
@@ -642,6 +653,59 @@ def chief_revise(state: ChiefDecisionState) -> dict:
             "proposed_at": _now(), "risk_notes": notes}
 
 
+def _revise_after_signal_gate(state: ChiefDecisionState) -> dict:
+    """The response gate sent the revision back (D1). Without a model nothing can write an answer: the
+    proposal is kept and the gate stops the loop at the round limit."""
+    notes = list(state.risk_notes) + [f"signal_gate: 第 {state.signal_rounds} 次退回，" + "；".join(state.signal_gate_missing)]
+    if not (state.decide and state.use_llm):
+        return {"risk_notes": notes, "proposed_at": _now()}
+    from ..agents.chief import decide
+
+    result = decide.revise_after_signal_gate(
+        state.context_text, prior_summary=state.summary, prior_decisions=list(state.decisions),
+        missing=list(state.signal_gate_missing), cycle_id=state.cycle_id, as_of=state.as_of, use_llm=state.use_llm)
+    print(f"👔 chief {state.cycle_id} 按表态关口退回修订\n{result.summary}")
+    return {"summary": result.summary, "decisions": result.decisions, "approved_decisions": [],
+            "proposed_at": _now(), "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
+            "signal_responses": result.signal_responses, "risk_notes": notes}
+
+
+def signal_gate(state: ChiefDecisionState) -> dict:
+    """Exit-signal response gate, between the Chief and Risk (ant-decision-integration D1).
+
+    Deterministic, never rewrites the proposal, reads no model. Seeded runs (no Chief) pass through.
+    """
+    if not state.decide:
+        return {"signal_gate_missing": []}
+    from ..decision import signal_response
+
+    missing, detail = signal_response.gate(_decision_repo().store, state.research_snapshot,
+                                           state.signal_responses, [d for d in state.decisions if d.action != "hold"])
+    if not missing:
+        return {"signal_gate_missing": [], "signal_detail": detail}
+    if not signal_response.gate_enabled():
+        # record-only until the synthetic replay (task 2.3) is accepted: the revision goes on to Risk
+        log.warning("signal gate (record only) would send back %s: %s", state.cycle_id, "；".join(missing))
+        return {"signal_gate_missing": [], "signal_detail": {**detail, "would_send_back": missing},
+                "risk_notes": list(state.risk_notes) + ["signal_gate（只记录）：本会退回——" + "；".join(missing)]}
+    print("⛔ 表态关口退回：" + "；".join(missing))
+    out = {"signal_gate_missing": missing, "signal_detail": detail, "signal_rounds": state.signal_rounds + 1}
+    if state.risk_round + state.signal_rounds + 1 >= state.max_risk_rounds:
+        # the loop ends here; manual_review needs the cycle row even when Risk never ran
+        _decision_repo().create_cycle(cycle_id=state.cycle_id, trigger_source=state.source,
+                                      research_snapshot=state.research_snapshot or None,
+                                      created_at=state.as_of.isoformat())
+    return out
+
+
+def route_after_signal_gate(state: ChiefDecisionState) -> str:
+    if not state.signal_gate_missing:
+        return "risk"
+    if state.risk_round + state.signal_rounds >= state.max_risk_rounds:
+        return "manual_review"
+    return "revise"
+
+
 def _chief_failed(state: ChiefDecisionState) -> bool:
     """The model produced nothing (decide.from_context's fallback): not a decision to stand still."""
     return state.decide and state.summary.startswith("[fallback]")
@@ -651,6 +715,8 @@ def _manual_review_reason(state: ChiefDecisionState) -> str:
     """Why the loop stopped, as it actually happened."""
     if _chief_failed(state):
         return f"主理人模型调用失败：{state.summary}"
+    if state.signal_gate_missing:
+        return f"表态关口退回 {state.signal_rounds} 次后仍缺表态：" + "；".join(state.signal_gate_missing)
     if state.normalization_errors and not state.normalization_fixable:
         return "执行环境不可用，订单无法规范化：" + "；".join(state.normalization_errors)
     if not state.decisions:
@@ -796,6 +862,7 @@ def boss_revise(state: ChiefDecisionState) -> dict:
     notes = list(state.risk_notes) + [f"boss_revise: Boss 意见「{note}」，主理人重新修订"]
     return {"summary": result.summary or state.summary, "decisions": result.decisions,
             "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
+            "signal_responses": result.signal_responses,
             "approved_decisions": [], "approval": None,
             "parent_revision_no": state.revision_no or None,
             "boss_revisions": state.boss_revisions + 1, "proposed_at": _now(),
@@ -1051,7 +1118,7 @@ def build_chief_graph(checkpointer=None):
     for name, fn in [
         ("assemble_context", assemble_context), ("chief_decide", chief_decide),
         ("risk_gate", risk_gate), ("persist_decision", persist_decision),
-        ("chief_revise", chief_revise), ("manual_review", manual_review),
+        ("chief_revise", chief_revise), ("manual_review", manual_review), ("signal_gate", signal_gate),
         ("boss_review", boss_review), ("boss_revise", boss_revise), ("trader", trader), ("persist", persist),
     ]:
         g.add_node(name, fn)
@@ -1059,16 +1126,18 @@ def build_chief_graph(checkpointer=None):
     g.add_edge(START, "assemble_context")
     g.add_conditional_edges("assemble_context", route_after_assemble,
                             {"decide": "chief_decide", "end": END})
-    g.add_edge("chief_decide", "risk_gate")
+    g.add_edge("chief_decide", "signal_gate")
+    g.add_conditional_edges("signal_gate", route_after_signal_gate,
+                            {"risk": "risk_gate", "revise": "chief_revise", "manual_review": "manual_review"})
     g.add_edge("risk_gate", "persist_decision")
     g.add_conditional_edges("persist_decision", route_after_persist,
                             {"review": "boss_review", "revise": "chief_revise",
                              "manual_review": "manual_review", "end": END})
-    g.add_edge("chief_revise", "risk_gate")     # bounded by max_risk_rounds
+    g.add_edge("chief_revise", "signal_gate")   # bounded by max_risk_rounds (gate send-backs count too)
     g.add_edge("manual_review", END)
     g.add_conditional_edges("boss_review", route_after_review,
                             {"revise": "boss_revise", "trader": "trader"})
-    g.add_edge("boss_revise", "risk_gate")      # bounded by max_boss_revisions
+    g.add_edge("boss_revise", "signal_gate")    # bounded by max_boss_revisions
     g.add_conditional_edges("trader", route_after_trader,
                             {"risk_gate": "risk_gate", "persist": "persist", "manual_review": "manual_review"})
     g.add_edge("persist", END)

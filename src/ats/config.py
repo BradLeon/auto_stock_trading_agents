@@ -469,7 +469,24 @@ def load_thesis_config(symbol: str):
     if not path.exists():
         raise FileNotFoundError(f"没有持仓论点监测配置：{path}")
     raw = _load_yaml(path)
-    return ThesisConfig.model_validate({**raw, "symbol": symbol.upper()})
+    config = ThesisConfig.model_validate({**raw, "symbol": symbol.upper()})
+    if config.tiers is not None:
+        _check_tiers_within_layer_cap(config)
+    return config
+
+
+def _check_tiers_within_layer_cap(config) -> None:
+    """No tier may exceed the static cap of the symbol's layer (risk.yaml); a breach fails the load (D3)."""
+    raw = _load_risk_yaml()
+    meta = (raw.get("instruments") or {}).get(config.symbol) or {}
+    layer = meta.get("layer_key") or ""
+    caps = {key: float(spec.get("weight_cap", 0)) for sector in (raw.get("sector_layer_caps") or {}).values()
+            for key, spec in (sector or {}).items() if isinstance(spec, dict)}
+    if not layer or layer not in caps:
+        raise ValueError(f"{config.symbol} tiers: no single layer with a static cap in risk.yaml "
+                         f"(instruments.{config.symbol}.layer_key = {layer!r})")
+    if over := [f"{name} {weight:.1%}" for name, weight in config.tiers.items() if weight > caps[layer] + 1e-9]:
+        raise ValueError(f"{config.symbol} tiers exceed the {layer} static cap {caps[layer]:.0%}: {', '.join(over)}")
 
 
 def _derive_signal_chain(symbol: str) -> list[dict]:

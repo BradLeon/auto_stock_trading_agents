@@ -728,6 +728,9 @@ class TradingMemory:
                     "instrument_key TEXT", "sec_type TEXT", "multiplier REAL"):
             if ecols and ddl.split()[0] not in ecols:
                 self.conn.execute(f"ALTER TABLE trade_episodes ADD COLUMN {ddl}")
+        jcols = {r["name"] for r in self.conn.execute("PRAGMA table_info(journal_entries)")}
+        if jcols and "thesis_basis_json" not in jcols:      # ant-decision-integration 6.1
+            self.conn.execute("ALTER TABLE journal_entries ADD COLUMN thesis_basis_json TEXT")
         # Decision-audit linkage (§12.3, Phase B). Nullable on purpose: forcing
         # them non-null on every new order is Phase C's cutover, after all new
         # orders flow through the authorization gate. `trades.cycle_id` already
@@ -1290,7 +1293,7 @@ class TradingMemory:
         "ev_score_total", "ev_score_band", "ev_has_transcript", "ev_score_latency_h",
         "ev_expected_move_pct", "risk_notes_json", "approval_status", "approval_reviewer",
         "approval_comment", "approval_divergence", "submit_attempts", "terminal_status",
-        "filled_qty", "avg_fill_price", "slippage_bps")
+        "filled_qty", "avg_fill_price", "slippage_bps", "thesis_basis_json")
 
     @staticmethod
     def _journal_to_row(e) -> dict:
@@ -1299,6 +1302,7 @@ class TradingMemory:
         d = e.model_dump(mode="json")
         ap = e.approval
         d["risk_notes_json"] = _json.dumps(e.risk_notes, ensure_ascii=False)
+        d["thesis_basis_json"] = _json.dumps(e.thesis_basis, ensure_ascii=False) if e.thesis_basis else None
         d["approval_status"] = ap.status if ap else None
         d["approval_reviewer"] = ap.reviewer if ap else None
         d["approval_comment"] = ap.comment if ap else None
@@ -1314,6 +1318,7 @@ class TradingMemory:
 
         d = dict(row)
         d["risk_notes"] = _json.loads(d.pop("risk_notes_json", None) or "[]")
+        d["thesis_basis"] = _json.loads(d.pop("thesis_basis_json", None) or "{}")
         raw = d.pop("approval_divergence", None)
         d["approval"] = ApprovalDivergence.model_validate(_json.loads(raw)) if raw else None
         for k in ("approval_status", "approval_reviewer", "approval_comment"):

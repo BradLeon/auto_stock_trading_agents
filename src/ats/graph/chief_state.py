@@ -51,6 +51,11 @@ class ChiefDecisionState(BaseModel):
     # cycle's rows show proposal -> review -> next proposal in the order they happened.
     chief_reasoning: dict = Field(default_factory=dict)     # full reasoning (ChiefReasoning); card shows summary
     option_actions: list[dict] = Field(default_factory=list)  # advice on held options, executed by hand
+    # ant-decision-integration D1/D2: answers to actionable thesis exit signals, and the response gate's verdict
+    signal_responses: list[dict] = Field(default_factory=list)
+    signal_gate_missing: list[str] = Field(default_factory=list)   # non-empty = sent back to the Chief
+    signal_rounds: int = 0                                          # gate send-backs; counted against max_risk_rounds
+    signal_detail: dict = Field(default_factory=dict)               # exits and monitor refs the gate checked
     proposed_at: datetime | None = None
     reviewed_at: datetime | None = None
 

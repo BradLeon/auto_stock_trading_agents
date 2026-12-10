@@ -199,3 +199,30 @@ def test_held_position_mark_makes_a_declared_stop_usable(store):
     row = store.journal_entries()[0]
     assert row.risk_unit_source == "declared_stop"
     assert row.planned_risk_usd == pytest.approx(1000.0, abs=1)
+
+
+# --------------------------------------------------------------------------- #
+# thesis-monitor basis (ant-decision-integration 6.1)
+# --------------------------------------------------------------------------- #
+def test_a_downgrade_trade_records_the_rule_the_monitor_run_and_the_readings(store, monkeypatch):
+    from test_chief_thesis_monitor import payload
+
+    run = {"role": "thesis_monitor", "scope": "entity:ANT", "projection_id": "tm-1",
+           "payload": {**payload(), "reduce_signal": "降档信号"}}
+    monkeypatch.setattr("ats.decision.signal_response.frozen_monitor_runs", lambda store, snap: [run])
+    said = [{"symbol": "ANT", "rule_id": "R6", "response": "propose", "reason": "降到观察仓"}]
+    trade = _d(symbol="ANT", action="trim", target_weight=0.03, notional_usd=None, qty=None,
+               invalidation="E1 成立：竞品追平旗舰")
+    ids = je.record_intents(_state([trade], cycle_id="tb-1", signal_responses=said), store=store)
+    entry = next(e for e in store.journal_entries(symbol="ANT") if e.entry_id == ids[0])
+    basis = entry.thesis_basis
+    assert basis["monitor_ref"] == "tm-1" and basis["responses"] == said
+    assert [r["id"] for r in basis["rules"]] == ["R6"]
+    assert "273.0 亿 → 216.0 亿" in basis["rules"][0]["basis"]
+    assert entry.invalidation.startswith("E1")
+
+
+def test_a_trade_without_a_monitor_records_no_basis(store, monkeypatch):
+    monkeypatch.setattr("ats.decision.signal_response.frozen_monitor_runs", lambda store, snap: [])
+    ids = je.record_intents(_state([_d()], cycle_id="tb-2"), store=store)
+    assert next(e for e in store.journal_entries(symbol="GOOG") if e.entry_id == ids[0]).thesis_basis == {}

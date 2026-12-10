@@ -739,7 +739,8 @@ def thesis_block(snapshot, *, at=None) -> str:
     if exits:
         lines.append("")
         lines.append("**必须表态**：" + "；".join(f"{s} 的 {'、'.join(ids)}" for s, ids in exits.items())
-                     + "。在 signal_responses 里逐条给出减仓 / 清仓提案或不执行的理由，缺了修订会被退回。")
+                     + "。在 signal_responses 里逐条给出清仓提案（action=sell、target_weight=0，退出不受档位约束）"
+                     "或不执行的理由，缺了修订会被退回。")
     lines += [f"- 未纳入 {x['scope']} {x.get('projection_id') or ''}：{x['reason']}"
               for x in snapshot.optional_excluded if x.get("category") == "thesis_monitor"]
     return "\n".join(lines)

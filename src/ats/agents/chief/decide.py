@@ -126,7 +126,7 @@ def revise_after_signal_gate(context_text: str, *, prior_summary: str,
                 f"上一版摘要：{prior_summary}\n上一版订单：\n{prior}\n\n"
                 "缺少的表态：\n" + "\n".join(f"- {m}" for m in missing) + "\n\n"
                 "持仓论点监测在复核点给出了可行动的退出信号。请重新给出完整的本轮决策，并在 signal_responses 里"
-                "逐条回应：要么在本轮提出该标的的减仓或清仓订单（response=propose），要么写明不执行的理由"
+                "逐条回应：要么在本轮清仓该标的（action=sell、target_weight=0，response=propose；退出不受档位约束），要么写明不执行的理由"
                 "（response=decline，reason 写出是哪条依据让你判断不该执行）。该标的的订单 invalidation 要引用退出规则编号。")
     return from_context(context_text + addendum, cycle_id=cycle_id, as_of=as_of, use_llm=use_llm)
 

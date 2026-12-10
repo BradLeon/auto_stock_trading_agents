@@ -18,7 +18,7 @@ EXITS = {"ANT": ["E1"]}
 
 
 def sell(**kw):
-    return TradeDecision(symbol="ANT", action="sell", target_weight=0.03, invalidation="E1 不再成立：竞品未追平", **kw)
+    return TradeDecision(symbol="ANT", action="sell", target_weight=0.0, invalidation="E1 成立：竞品追平旗舰", **kw)
 
 
 # ---- 2.1 schema ----------------------------------------------------------------
@@ -44,9 +44,12 @@ def test_a_written_reason_passes_and_a_bare_one_does_not():
     assert "没有写明依据" in sr.check(EXITS, bare, [])[0]
 
 
-def test_a_proposal_needs_a_reducing_order_on_the_symbol():
-    said = [{"symbol": "ANT", "rule_id": "E1", "response": "propose", "reason": "减到观察仓"}]
-    assert "没有 ANT 的减仓或清仓订单" in sr.check(EXITS, said, [])[0]
+def test_a_proposal_must_clear_the_position():
+    """User 2026-12-10: an exit signal means clearing the holding; stepping down a tier is not carrying it out."""
+    said = [{"symbol": "ANT", "rule_id": "E1", "response": "propose", "reason": "清仓"}]
+    assert "没有清仓 ANT" in sr.check(EXITS, said, [])[0]
+    to_observe = TradeDecision(symbol="ANT", action="sell", target_weight=0.03, invalidation="E1")
+    assert "没有清仓 ANT" in sr.check(EXITS, said, [to_observe])[0]
     buy = TradeDecision(symbol="ANT", action="buy", notional_usd=1000, invalidation="E1")
     assert sr.check(EXITS, said, [buy])
     assert sr.check(EXITS, said, [sell()], monitored={"ANT"}) == []
@@ -121,7 +124,7 @@ def test_the_revision_asks_for_the_missing_answer(gated, monkeypatch):
         seen["context"] = context_text
         return decide.ChiefResult(cycle_id="c", as_of=NOW, summary="清仓 ANT", decisions=[sell()],
                                   signal_responses=[{"symbol": "ANT", "rule_id": "E1", "response": "propose",
-                                                     "reason": "清到观察仓"}])
+                                                     "reason": "清仓"}])
 
     monkeypatch.setattr(decide, "from_context", fake)
     out = graph.chief_revise(state(signal_gate_missing=["ANT：E1 缺表态"], signal_rounds=1, context_text="CTX"))

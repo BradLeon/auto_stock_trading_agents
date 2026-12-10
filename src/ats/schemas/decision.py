@@ -142,14 +142,14 @@ class TradeDecision(BaseModel):
 class SignalResponse(BaseModel):
     """The Chief's answer to one actionable exit signal of a holding-thesis monitor (ant-decision-integration D2).
 
-    `propose`: a reduce/sell order on the symbol in the same revision carries it out. `decline`: `reason` says which
+    `propose`: clearing the position in the same revision (sell, target_weight 0) carries it out. `decline`: `reason` says which
     evidence makes the signal not worth acting on. Optional on the decision: old decisions validate unchanged.
     """
 
     symbol: str = Field(description="holding the signal is about, e.g. ANT")
     rule_id: str = Field(description="exit rule id that holds, e.g. E1")
     response: Literal["propose", "decline"] = Field(
-        description="propose = a reduce/sell order in this revision; decline = written reason not to act")
+        description="propose = clear the position in this revision (sell, target_weight 0); decline = written reason not to act")
     reason: str = Field("", description="decline: which evidence says the signal should not be acted on; "
                                         "propose: one line on the order")
 

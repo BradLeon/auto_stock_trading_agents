@@ -128,3 +128,17 @@ TWS 未连（7496 拒绝连接），按 12-08 风控日报的正股持仓重建�
   关口退回提示、上下文"必须表态"提示、`SignalResponse` 字段说明；规格 `decision/thesis-signal-response` 与 design D2/D3 同步。
 - 测试：`test_a_proposal_must_clear_the_position`（无单、只减到观察仓、买单都被退回；清仓通过）。按新规则，回放 A 的输出
   （`target_weight 0.03`）会被关口退回；B（降档到观察仓）不受影响。未重跑模型请求。
+
+### 7.1 阶段关口回归（2026-12-10，后台）
+- 范围：决策链、风控、主理人、审批、日志、书记员、交易员、执行授权、论点监测与架构守卫相关的 58 个测试文件
+  （`tests/test_(chief|decision|risk|approval|journal|e2e|trade|trader|thesis|execution|clerk|order|architecture_guards|information_visibility)*`）。
+- 方法：按 `docs/TEST_BASELINE.md` 的 A 类判据逐条 id 对照——同一批文件分别在当前代码（`fe75a12`）与决策改动之前的干净工作树
+  （`3e7ab30`，`git worktree`，`PYTHONPATH` 指向各自的 src）上运行，`-p no:randomly`。
+- 结果：当前 **5 failed / 651 passed / 22 errors**；基线 5 failed / 623 passed / 1 skipped / 22 errors。失败与错误的 27 个 id
+  **完全相同，新增失败 0**（多出的 28 项通过是本 change 新增的测试）。
+- 27 项既有失败的归属：
+  - `test_approval_cli` 22 errors + 1 failed、`test_chief::test_run_chief_cli_executes_when_decisions`、
+    `test_trade_schedules::test_a_new_chief_cycle_supersedes_yesterdays_waiting_and_rejected_cycles`：测试夹具的层名册缺
+    `L2_cloud`、`L5_chip_design`，`risk.yaml` 的 GOOG `layer_split` 校验报错（l1-model-layer-coverage 拆层后遗留）。
+  - `test_architecture_guards`：`agents/layer/layer_review.py` 直接引用数据源 `l1_lab_readings`。
+  - `test_clerk_report::test_the_position_check_compares_with_the_previous_snapshot`：顺序依赖（单独运行通过，D 类）。

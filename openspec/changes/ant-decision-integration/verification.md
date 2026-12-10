@@ -142,3 +142,8 @@ TWS 未连（7496 拒绝连接），按 12-08 风控日报的正股持仓重建�
     `L2_cloud`、`L5_chip_design`，`risk.yaml` 的 GOOG `layer_split` 校验报错（l1-model-layer-coverage 拆层后遗留）。
   - `test_architecture_guards`：`agents/layer/layer_review.py` 直接引用数据源 `l1_lab_readings`。
   - `test_clerk_report::test_the_position_check_compares_with_the_previous_snapshot`：顺序依赖（单独运行通过，D 类）。
+
+### 打开表态关口（2026-12-10，用户决定）
+- `config/workflow/decision_profiles.yaml`：`thesis_signal_gate.enabled: true`（在 `profiles` 之外，档案哈希不变）。
+  前提：2.3 合成回放通过、7.1 回归新增失败 0。测试 `test_the_switch_is_on`。
+- 主理人周期在常驻调度进程内运行；为让今晚 21:00 的周期用上快照可选类别与关口代码，常驻调度须在当天研究任务结束后、21:00 前重启。

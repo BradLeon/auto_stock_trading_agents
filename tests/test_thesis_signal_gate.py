@@ -177,5 +177,6 @@ def test_while_the_switch_is_off_a_miss_is_recorded_and_the_revision_goes_on(gat
     assert "signal_gate（只记录）" in out["risk_notes"][-1]
 
 
-def test_the_switch_ships_off():
-    assert sr.gate_enabled() is False
+def test_the_switch_is_on():
+    """User 2026-12-10, after the synthetic replay (2.3) and the regression gate (7.1)."""
+    assert sr.gate_enabled() is True

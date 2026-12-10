@@ -19,6 +19,7 @@ def config_dir(tmp_path, monkeypatch):
 
     def write(tiers):
         doc = yaml.safe_load((REPO_ROOT / "config/thesis/ANT.yaml").read_text())
+        doc.pop("tiers", None)
         if tiers is not None:
             doc["tiers"] = tiers
         (root / "thesis/ANT.yaml").write_text(yaml.safe_dump(doc, allow_unicode=True))
@@ -40,6 +41,11 @@ def test_tiers_must_ascend(config_dir):
     config_dir({"observe": 0.06, "standard": 0.06, "target": 0.09})
     with pytest.raises(ValueError, match="ascend"):
         load_thesis_config("ANT")
+
+
+def test_ant_ships_with_the_user_tiers():
+    tiers = load_thesis_config("ANT").tiers           # user 2026-12-10
+    assert (tiers.observe, tiers.standard, tiers.target) == (0.03, 0.06, 0.09)
 
 
 def test_no_tiers_keeps_the_digest_the_runs_recorded(config_dir):

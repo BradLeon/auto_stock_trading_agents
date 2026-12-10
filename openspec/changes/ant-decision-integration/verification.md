@@ -92,3 +92,9 @@ TWS 未连（7496 拒绝连接），按 12-08 风控日报的正股持仓重建�
 ### 定向测试
 主理人 / 论点 / 日志 / 解禁 / 架构守卫 / 看板共 358 项通过；2 项失败为既有：`test_chief::test_run_chief_cli_executes_when_decisions`
 （测试夹具缺 `L2_cloud`、`L5_chip_design` 层，`layer_split` 校验报错，approval_cli 同因）与架构守卫（`layer_review.py` 引用数据源）。
+
+### 3.2 档位权重（2026-12-10，用户定）
+- `config/thesis/ANT.yaml`：`tiers: {observe: 0.03, standard: 0.06, target: 0.09}`（观察仓 3%、标准仓 6%、目标仓 9%）。
+- 依据：L1 静态上限 15%；GOOG 有 30% 计入 L1，ANT 在 L1 的实际余量约 9.8%；L1 降为标配时有效上限 15% × 0.6 = 9%，目标仓取 9% 不破限。
+- 加载校验通过。监测配置摘要因此由 `cf68cd144b2f1c9e` 变为 `8f5b14261e0fe1cb`：下一次监测运行的计划配置哈希随之变化，
+  不复用 12-09 的投影（周六本来就是新一期）；规则与指标未变，判定不受影响。

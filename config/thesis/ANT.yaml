@@ -354,3 +354,8 @@ discipline:
   review_points: {after_earnings: true, weeks_after_release: 8}
   one_notch_per_action: true
   note: 周度数据不单独触发动作，只在复核点决定；价格波动不触发本指南的动作，回撤按账户风控规则执行
+
+# 仓位档位（ant-decision-integration D3，用户 2026-12-10 定）：因监测信号的增减按档位一次只跨一档。
+# 加载时校验不超过 L1 静态上限 15%；目标仓取 9%，L1 降为标配（有效上限 15% × 0.6 = 9%）时也不破限。
+# GOOG 有 30% 计入 L1，ANT 在 L1 的实际余量约 9.8%；风控仍按有效上限审查，取更严者。
+tiers: {observe: 0.03, standard: 0.06, target: 0.09}

@@ -85,7 +85,7 @@ def build_context(cfg: SectorConfig, layer, *, basket=None, prior: LayerVerdict 
         if relative_block:
             parts.append(relative_block)
         if getattr(layer, "reading_ledger", ""):
-            from ...data.sources.l1_lab_readings import ledger_block
+            from ...data.products.l1_reading_ledger import ledger_block
 
             parts.append(ledger_block(layer.reading_ledger))
 

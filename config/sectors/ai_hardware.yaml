@@ -284,7 +284,7 @@ layers:
             expect_from: [ANTHROPIC]
           # TODO(l1-model-layer-coverage 6.2)：flagship_price_trend 与 OPENROUTER 证人约 2027-01-26 后接；
           #   cost_per_capability 先核实 AA 有无合规的每任务成本出口（ant-data-followups 2.1 记为没有），没有就换来源；
-          #   commitment_coverage 等承诺付款满 3 期。接入时同步改 l1_lab_readings.reading_ledger 对应行。
+          #   commitment_coverage 等承诺付款满 3 期。接入时同步改 l1_reading_ledger.reading_ledger 对应行。
           # 暂缺（2026-12-08）：以下三项数据已在采，历史不足，读数器在满足条件后再接——
           # - key: flagship_price_trend
           #   desc: 各家旗舰模型 API 售价（输入 / 输出，同代可比）的走势；降价本身不是坏事，要和成本对照看

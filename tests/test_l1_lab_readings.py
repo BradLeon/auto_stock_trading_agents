@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import ats.data.sources.governed_observer as g
 from ats.agents.sector.review import allocation_extras
+from ats.data.products import l1_reading_ledger as ledger_product
 from ats.data.sources import l1_lab_readings as L
 from ats.schemas.sector import BasketRow, LayerBasket, LayerNameCall, LayerVerdict
 
@@ -173,23 +174,23 @@ def _ledger(monkeypatch, *, quarters=2, competition=(), economics=()):
         "price_history_start": "2026-11-27"})
     monkeypatch.setattr(gpu, "rental_price", lambda products: {"series": [
         {"gpu_model": "nvidia-h100", "trend": {"status": "thin_sample"}}]})
-    return {(r["item"]): r for r in L.reading_ledger("P")}
+    return {(r["item"]): r for r in ledger_product.reading_ledger("P")}
 
 
 def test_ledger_says_why_a_reading_produced_no_observation(monkeypatch):
     ledger = _ledger(monkeypatch)
 
     revenue = ledger["Anthropic 季度收入"]
-    assert revenue["status"] == L.THIN and "2 个可比季度" in revenue["reading"]      # 5.1: points too few, said so
-    assert ledger["Google 企业付费采用率"]["status"] == L.UNCOVERED                  # no vendor row: not zero
-    assert ledger["Anthropic 企业付费采用率"]["status"] == L.THIN
-    assert ledger["Google 收入方向"]["status"] == L.UNCOVERED
-    assert ledger["nvidia-h100 租价"]["status"] == L.THIN
-    assert ledger["nvidia-b200 租价"]["status"] == L.UNCOVERED
+    assert revenue["status"] == ledger_product.THIN and "2 个可比季度" in revenue["reading"]      # 5.1: points too few, said so
+    assert ledger["Google 企业付费采用率"]["status"] == ledger_product.UNCOVERED                  # no vendor row: not zero
+    assert ledger["Anthropic 企业付费采用率"]["status"] == ledger_product.THIN
+    assert ledger["Google 收入方向"]["status"] == ledger_product.UNCOVERED
+    assert ledger["nvidia-h100 租价"]["status"] == ledger_product.THIN
+    assert ledger["nvidia-b200 租价"]["status"] == ledger_product.UNCOVERED
     assert "需满 60 天" in ledger["旗舰模型标价"]["reading"]
-    assert ledger["承诺覆盖（RPO ÷ 承诺付款）"]["status"] == L.THIN
-    assert ledger["单位能力成本"]["status"] == L.UNCOVERED
-    assert not any(r["status"] == L.OBSERVED for r in ledger.values())
+    assert ledger["承诺覆盖（RPO ÷ 承诺付款）"]["status"] == ledger_product.THIN
+    assert ledger["单位能力成本"]["status"] == ledger_product.UNCOVERED
+    assert not any(r["status"] == ledger_product.OBSERVED for r in ledger.values())
 
 
 def test_ledger_keeps_sources_apart_and_names_proxies(monkeypatch):
@@ -204,12 +205,12 @@ def test_ledger_keeps_sources_apart_and_names_proxies(monkeypatch):
                          concept="revenue_growth_direction", direction="up", evidence_span="OpenAI 50")
     ledger = _ledger(monkeypatch, competition=[openai], economics=[margin])
 
-    assert ledger["Anthropic 毛利代理"]["status"] == L.OBSERVED
+    assert ledger["Anthropic 毛利代理"]["status"] == ledger_product.OBSERVED
     assert ledger["Anthropic 毛利代理"]["source"].startswith("代理")
     assert ledger["OpenAI 收入方向"]["source"].startswith("第三方估算")
     assert ledger["Anthropic 收入方向"]["source"].startswith("公司披露")
 
-    block = L.render_reading_ledger(list(ledger.values()))
+    block = ledger_product.render_reading_ledger(list(ledger.values()))
     assert "不是持平" in block and block.count("\n| ") == len(ledger) + 1
 
 
@@ -220,7 +221,7 @@ def test_the_l1_analyst_context_carries_the_ledger(monkeypatch):
 
     layer = next(l for l in load_sector("ai_hardware").layers if l.key == "L1_app")
     assert layer.reading_ledger == "l1_lab_readings"
-    monkeypatch.setattr(L, "ledger_block", lambda name, products=None: "## L1 读数台账 stub")
+    monkeypatch.setattr(ledger_product, "ledger_block", lambda name, products=None: "## L1 读数台账 stub")
     monkeypatch.setattr(assemble, "layer_evidence_blocks", lambda cfg, layer, assessments: ("", ""))
     monkeypatch.setattr("ats.data.products.sector_inputs.fetch_named", lambda notes: {})
     context = layer_review.build_context(load_sector("ai_hardware"), layer)

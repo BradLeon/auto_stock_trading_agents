@@ -99,8 +99,8 @@
 
 起因：`ant-thesis-monitor` 7.2 回归时，101 个测试文件里有 33 例在新旧两个提交上都失败，多数没有登记，盖住了架构护栏新增的违规。
 本次逐例归因。命令：工作树内 `PYTHONPATH=$PWD/src <主目录>/.venv/bin/python -m pytest -q -p no:randomly <文件>`，不发真实模型请求。
-结果：33 例中 **30 例测试过时、已按现行规格修好并通过；3 例是真实违规，仍红**（见下面“仍红”）。没有改 `src/`。
-复测 18 个文件（上述 14 个，加同一夹具的 4 个）：`3 failed, 272 passed, 4 warnings in 468.74s (0:07:48)`，3 个失败即“仍红”三例。
+结果：33 例中 **30 例测试过时、已按现行规格修好并通过；3 例是真实违规**，当日随后另行修好（见下）。
+复测 18 个文件（上述 14 个，加同一夹具的 4 个）：`3 failed, 272 passed, 4 warnings in 468.74s (0:07:48)`，3 个失败即下述 3 例真实违规，当时尚未修。
 
 | 用例 | 例数 | 归因 | 处置 |
 |---|---:|---|---|
@@ -121,14 +121,15 @@
 **33 例之外一并恢复**：同一个 `freeze_config` 问题还让 `test_approval_cli`（1 失败 + 22 错误）、`test_phase_d_e2e`（1）、`test_chief`（1）
 自 12-07 起全红。它们不在那 101 个文件里，所以没被发现。**说明 33 不是全部红项**；当前全量失败数未知，以下一次全量测量为准。
 
-**仍红（真实违规，等用户审方案，不改测试）**
+**3 例真实违规，已于 12-13 修好（用户批准方案甲，改的是代码不是测试）**
 
-| 用例 | 原因 | 处理 |
+| 用例 | 原因 | 修法 |
 |---|---|---|
-| `test_consumer_scan::test_the_live_bypass_check_now_covers_all_ten_roles`、`::test_only_trader_carries_a_provider_read_at_all` | `agents/layer/layer_review.py:88` 直接导入 `ats.data.sources.l1_lab_readings`（c9c3244，12-09 引入，没有登记例外） | 建议把读数台账移到 `ats.data.products` 下，两处调用改走该入口。试改过一次，这两例转绿，已撤回 |
-| `test_architecture_guards::test_the_guard_passes_on_the_current_tree_with_the_declared_exceptions` | 4 处违规：上面这处、`agents/sector/report.py:180` 的同一导入、`agents/thesis/inputs.py:66`、`:67` | 前两处同上；后两处由 ant-thesis-monitor 原会话处理。四处都修完才会转绿 |
+| `test_consumer_scan::test_the_live_bypass_check_now_covers_all_ten_roles`、`::test_only_trader_carries_a_provider_read_at_all` | `agents/layer/layer_review.py` 直接导入 `ats.data.sources.l1_lab_readings`（c9c3244，12-09 引入，没有登记例外） | 读数台账移到 `ats.data.products.l1_reading_ledger`，两处调用改走该入口；生产数据只读比对，新旧台账逐字相同（不含 OpenAI 收入方向一行的实际读数，该行取数会写快照，比对时两边都停用） |
+| `test_architecture_guards::test_the_guard_passes_on_the_current_tree_with_the_declared_exceptions` | 上面这处、`agents/sector/report.py` 的同一导入、`agents/thesis/inputs.py` 两处 | 前两处同上；后两处由 2de8088 修好 |
 
-在转绿之前，跑这两个文件时要看**违规清单本身**，不能只看“本来就红”：多出上面 4 处以外的任何一处，都是新问题。
+修后 15 个相关文件：`327 passed`，护栏清单为空。此后这两个文件再红就是新问题。
+
 **规格文字未同步（待定）**：`evidence/ai-production-penetration-observer`（“不得自动把该声明加入 Chain”）和
 `data/anthropic-economic-index`（“首版不得注入 Chain、Sector”）仍是 10-25 之前的口径，与已上线的 72186c0 不一致。
 上表 `test_evidence_ai_production_workflow` 按 72186c0 修正；规格文字要不要改，由用户定。

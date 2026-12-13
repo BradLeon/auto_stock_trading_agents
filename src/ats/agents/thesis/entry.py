@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import date, datetime
-from pathlib import Path
 from typing import Any
 
 from . import engine, monitor, narrator
@@ -20,13 +19,13 @@ log = logging.getLogger(__name__)
 
 def _inputs(symbol: str, config, as_of: datetime | None):
     from ...config import load_risk_yaml_section
-    from ...data.runtime.repository import platform_artifact_root, platform_data_db_path
+    from ...data.model_releases import load_model_releases
+    from ...data.products.readonly import open_readonly_products
     from .inputs import ProductionInputs
 
     lockups = ((load_risk_yaml_section("event_windows") or {}).get(symbol) or {}).get("lockups") or []
-    return ProductionInputs.open(data_db=Path(platform_data_db_path()), artifacts=Path(platform_artifact_root()),
-                                 symbol=symbol, competitor_labs=list(config.competitor_labs), lockups=lockups,
-                                 as_of=as_of)
+    return ProductionInputs(products=open_readonly_products(), registry=load_model_releases(), symbol=symbol,
+                            competitor_labs=list(config.competitor_labs), lockups=lockups, as_of=as_of)
 
 
 def _previous_run(previous: dict | None) -> date | None:

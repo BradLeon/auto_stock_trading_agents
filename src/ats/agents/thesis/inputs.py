@@ -8,7 +8,6 @@ that script stays independent so the two can be compared.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from statistics import median
 from typing import Any
 
@@ -45,9 +44,9 @@ PERIODIC_FORMS = ("10-Q", "10-K")
 
 
 class ProductionInputs:
-    def __init__(self, *, products, repository, documents, registry, symbol: str, competitor_labs: list[str],
+    def __init__(self, *, products, registry, symbol: str, competitor_labs: list[str],
                  lockups: list[dict], as_of: datetime | None = None):
-        self.products, self.repository, self.documents, self.registry = products, repository, documents, registry
+        self.products, self.registry = products, registry
         self.symbol, self.competitors = symbol, frozenset(competitor_labs)
         self._lockups = lockups
         self.as_of = as_of
@@ -57,40 +56,17 @@ class ProductionInputs:
         self._texts: dict[str, str] = {}
         self._packets: dict[str, Any] = {}
 
-    @classmethod
-    def open(cls, *, data_db: Path, artifacts: Path, symbol: str, competitor_labs: list[str], lockups: list[dict],
-             as_of: datetime | None = None) -> ProductionInputs:
-        """Read-only inputs over a data database (replays and checks: no consumption snapshot is recorded)."""
-        from ...data.model_releases import load_model_releases
-        from ...data.products.base import DataProducts
-        from ...data.stores.structured.repository import SQLiteStructuredRepository
-        from ...data.stores.unstructured.platform import PlatformUnstructuredRepository
-
-        class ReadOnlyProducts(DataProducts):
-            def snapshot_manifest(self, **kwargs):
-                return None
-
-        repository = SQLiteStructuredRepository(data_db, artifact_root=artifacts, readonly=True)
-        documents = PlatformUnstructuredRepository(data_db)
-        products = ReadOnlyProducts(structured_repository=repository, unstructured_repository=documents)
-        return cls(products=products, repository=repository, documents=documents, registry=load_model_releases(),
-                   symbol=symbol, competitor_labs=competitor_labs, lockups=lockups, as_of=as_of)
-
     # ------------------------------------------------------------------ #
     # Company disclosures
     # ------------------------------------------------------------------ #
     def disclosures(self) -> list[dict]:
-        from ...data.products import company_disclosure_metrics
-
         if self._disclosures is None:
-            self._disclosures = company_disclosure_metrics.series(self.repository, self.symbol, as_of=self.as_of)
+            self._disclosures = self.products.company_disclosures(self.symbol, as_of=self.as_of)
         return self._disclosures
 
     def ratios(self) -> list[dict]:
-        from ...data.products import company_disclosure_ratios
-
         if self._ratios is None:
-            self._ratios = company_disclosure_ratios.derived(self.repository, self.symbol, as_of=self.as_of)
+            self._ratios = self.products.company_disclosure_ratios(self.symbol, as_of=self.as_of)
         return self._ratios
 
     def values(self, metric: str, basis: str = "instant") -> dict[str, float]:
@@ -192,8 +168,8 @@ class ProductionInputs:
 
     def _series_openrouter_spend_share_weekly(self) -> SeriesReading:
         packet = self.products.openrouter_estimated_spend_share_series(author="anthropic", as_of=self.as_of)
-        values = {r["period"]: r["share"] * 100 for r in packet.get("rows") or []
-                  if r.get("author") == "anthropic" and r.get("share") is not None}
+        values = {r["period"]: r["estimated_spend_share"] * 100 for r in packet.get("rows") or []
+                  if r["author"] == "anthropic" and r["estimated_spend_share"] is not None}
         label = f"{packet.get('label') or '估算花费份额'}；价格自 {packet.get('price_history_start') or '尚未'} 采集"
         return SeriesReading(values, [label], "" if values else "估算花费份额还没有完整周")
 
@@ -455,8 +431,7 @@ class ProductionInputs:
             return []
         newest = max(rows, key=lambda r: r["filing_date"])
         if newest["document_id"] not in self._texts:
-            version = self.documents.document_versions(newest["document_id"])[0]
-            self._texts[newest["document_id"]] = Path(version["local_path"]).read_text(encoding="utf-8", errors="ignore")
+            self._texts[newest["document_id"]] = self.products.newest_document_text(newest["document_id"])
         text = self._texts[newest["document_id"]]
         lower, out = text.lower(), []
         for word in words:

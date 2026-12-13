@@ -271,7 +271,7 @@ def test_two_workers_cannot_execute_same_trigger_concurrently(tmp_path):
 
 
 def test_event_route_rejects_unadmitted_release_material():
-    from ats.workflow.routing import RouteError, resolve_event_route
+    from ats.workflow.routing import RouteError, resolve_event_route, route_applies
 
     event = {"event_type": "earnings", "event_subtype": "release", "status": "released",
              "event_id": "earnings:NVDA:FY2026Q3:release", "event_version": "1"}
@@ -285,4 +285,9 @@ def test_event_route_rejects_unadmitted_release_material():
     route = resolve_event_route(event, materials=[
         {"kind": "filing", "status": "admitted"},
     ])
-    assert route.workflow_ids == ("information-brief", "fundamental-event")
+    # thesis-monitor shares the route (ant-thesis-monitor 5.1) but is planned only for symbols with a monitor config
+    assert route.workflow_ids == ("information-brief", "fundamental-event", "thesis-monitor")
+    from ats.agent.task_projection import ProjectionScope
+
+    nvda = ProjectionScope(kind="entity", id="NVDA")
+    assert [w for w in route.workflow_ids if route_applies(w, nvda)] == ["information-brief", "fundamental-event"]

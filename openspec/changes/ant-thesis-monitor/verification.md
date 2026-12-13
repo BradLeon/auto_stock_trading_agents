@@ -144,3 +144,23 @@
 - 与签字核对表对照：两次运行的 21 个指标判定与 15 条规则结果，和 as-of 12-03 回放（即 13.8 签字的结果，见第 2 组记录）逐项相同，无差异。
 - 启用：用户条件"若无问题可批准启用周六自动跑"已满足，`ats dispatch resume --workflow thesis-monitor`（负责人日志 switch → dispatcher，
   fundamental 健康检查 ok，警告"ANT: no financial rows"）；常驻调度重启后的工作流清单含 thesis-monitor。首次定时运行 2026-12-12 11:00 台北。
+
+## 5.2 流程页核对（2026-12-13）
+
+- 首次周六例行：2026-12-12 11:00 台北，`run-20dca1fd745d25c5fab615572d003829` 完成，1 次模型请求 $0.0006；流程页 12-12 格子
+  为"完成"且引用同一运行号，12-05（启用前）为"已暂停"。
+- 跳过一次：把 `ats.sqlite` 与 `phase_f_dispatch.sqlite` 备份成副本，在副本里删掉 12-12 这次运行，用同一个 `workflow_grid` 读取，
+  12-12 变为 `missed`（应跑未跑）。生产库未改动。
+
+## 7.2 阶段回归（2026-12-13，未通过）
+
+- 方法：两个干净工作树，当前版 4577ad7 与改动前 69be71f（本 change 第一个提交之前），`PYTHONPATH=<工作树>/src`，
+  `pytest -q -p no:randomly`，研究任务流与投影相关 101 个测试文件（其中 8 个是改动前没有的新文件）。
+- 结果：当前版 34 failed / 1525 passed；改动前 33 failed / 1377 passed。33 个两边都失败，未逐条登记在 `docs/TEST_BASELINE.md`。
+- 按测试名新增 1 个：`test_workflow_triggers.py::test_event_route_rejects_unadmitted_release_material`。旧断言没有包含 5.1 有意加入
+  财报路由的 thesis-monitor；已更新断言，并加上"NVDA 经 `route_applies` 过滤后不含 thesis-monitor"。复跑通过。
+- 被既有失败掩盖的新增 1 处：`test_architecture_guards.py::test_the_guard_passes_on_the_current_tree_with_the_declared_exceptions`
+  两边都失败，但当前版多 2 条违规，均来自 `agents/thesis/inputs.py` 的 `ProductionInputs.open`：直接导入
+  `ats.data.stores.structured.repository` 与 `ats.data.stores.unstructured.platform`。角色代码不得绕过数据产品层直接打开数据库。
+  只是结构问题，读数与判定不受影响。**修复前 7.2 不勾选。**
+- 另有缺陷待修：`_series_openrouter_spend_share_weekly` 读字段 `share`，产品输出的是 `estimated_spend_share`。

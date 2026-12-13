@@ -123,7 +123,7 @@ directive:
 #   单票上限、beta、相关簇、压力情景仍按整只标的计算（l1-model-layer-coverage D3）。
 # 解禁窗口（ant-decision-integration D4）：审查日（纽约日期）落在窗口内时，任何让该标的净经济敞口增加的订单
 # （直接买入、映射到它的包装产品等）判为硬违规；持有与减仓不受影响。日期以 424B4 为准（招股书日期 2026-11-18，
-# 第 27/48/62/76 天，见 openspec/changes/ant-data-onboarding/verification.md「16.3 解禁日」）。
+# 第 27/48/62/76 天，见 openspec/changes/archive/2026-12-13-ant-data-onboarding/verification.md「16.3 解禁日」）。
 # 窗口宽度由用户 2026-12-08 定为前 3 天、后 2 天（规格原值前后各 7 天会把 12-08 至 02-09 几乎全部封住）。
 # 按财报发布日相对计算的批次（FY26、Q1、Q2）待财报日公布后再登记。
 # 持仓论点监测的退出信号**不是**风控规则：风控不读研究投影（agent/risk-officer-inputs）。表态检查在主理人与风控之间的

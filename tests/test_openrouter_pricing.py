@@ -316,3 +316,16 @@ def test_without_any_price_snapshot_every_week_reports_no_price_data(tmp_path):
     result = _priced_products(tmp_path, price_days=[]).openrouter_estimated_spend_share_series()
     assert result["status"] == "no_price_data" and result["price_history_start"] == ""
     assert {week["status"] for week in result["weeks"]} == {"no_price_data"}
+
+
+def test_the_thesis_monitor_reads_the_estimated_share_this_product_returns(tmp_path):
+    """2026-12-13: the monitor read a field the product never had and reported "no complete week" forever."""
+    from ats.agents.thesis.inputs import ProductionInputs
+
+    products = _priced_products(tmp_path)
+    expected = {row["period"]: pytest.approx(row["estimated_spend_share"] * 100)
+                for row in products.openrouter_estimated_spend_share_series(author="anthropic")["rows"]}
+    inputs = ProductionInputs(products=products, registry=None, symbol="ANT", competitor_labs=[], lockups=[])
+    reading = inputs._series_openrouter_spend_share_weekly()
+    assert expected and reading.values == expected
+    assert reading.reason == ""

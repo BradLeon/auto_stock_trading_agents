@@ -414,3 +414,23 @@ def test_production_inputs_read_every_declared_series():
     from ats.schemas.thesis import SERIES
 
     assert {name for name in SERIES if not hasattr(ProductionInputs, f"_series_{name}")} == set()
+
+
+def test_the_thesis_role_opens_no_repository_itself():
+    """Checked on its own: the whole-tree guard test was already red and hid two imports here (2026-12-13)."""
+    from ats.workflow.architecture_guards import scan_agents
+
+    assert [v for v in scan_agents() if "/agents/thesis/" in v.module] == []
+
+
+def test_readonly_products_record_no_snapshot_and_cannot_write(tmp_path):
+    import sqlite3
+
+    from ats.data.products.readonly import open_readonly_products
+    from ats.data.stores.structured.repository import SQLiteStructuredRepository
+
+    SQLiteStructuredRepository(tmp_path / "data.sqlite", artifact_root=tmp_path / "artifacts").close()
+    products = open_readonly_products(data_db=tmp_path / "data.sqlite", artifacts=tmp_path / "artifacts")
+    assert products.snapshot_manifest(consumer="x", purpose="y", as_of=None, rows=[]) is None
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        products.structured.conn.execute("CREATE TABLE t (a)")

@@ -164,3 +164,14 @@
   `ats.data.stores.structured.repository` 与 `ats.data.stores.unstructured.platform`。角色代码不得绕过数据产品层直接打开数据库。
   只是结构问题，读数与判定不受影响。**修复前 7.2 不勾选。**
 - 另有缺陷待修：`_series_openrouter_spend_share_weekly` 读字段 `share`，产品输出的是 `estimated_spend_share`。
+
+### 7.2 修复与复核（2026-12-13，通过）
+
+- 架构违规：新增 `data/products/readonly.py`（`open_readonly_products` / `ReadOnlyDataProducts`：只读、不登记消费快照，提供公司披露、
+  派生比率与文档原文）；`ProductionInputs` 只接收数据产品，删除 `open`。护栏扫描只剩改动前已有的 2 条（layer、sector 读
+  `l1_lab_readings`）。
+- 花费份额：改读 `estimated_spend_share`；新增测试用真实产品输出比对，避免再读不存在的字段。
+- 修改前后按截至 12-03 03:00 与 12-12 03:00（UTC）各算一次：两次的 37 项判定、规则结果与结论全部一致；唯一变化的序列是 12-12 的
+  花费份额，由空变为 2026-11-30 那周 51.27%，依据文字由"未覆盖"改为"历史不足（需要连续 8 个完整周，现有 1 周）"。0 次模型请求。
+- 测试：涉及论点监测、OpenRouter、披露指标与护栏的 49 个文件，8 failed / 633 passed；8 个失败在 69be71f 上同样失败，失败原因
+  逐行相同（只有随机编号不同）。此前 101 个文件的对照中仅有的 2 处新增已分别更新断言和修复，新增失败为 0。

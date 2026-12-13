@@ -95,6 +95,46 @@
 | 交易路径切换第 9 组全量（2026-11-11，`switch-trade-path-and-retire-r5` 9.2–9.3） | 分支 `feat/switch-trade-g9` 提交 2b5330e，独立 worktree（`.venv` 链接主仓库、`PYTHONPATH=<worktree>/src`）以 `pytest -rfE --continue-on-collection-errors --junitxml=var/test_runs/switch-9-full.xml tests` 运行，45 分钟。**20 failed / 3656 passed**；证据 `var/test_runs/switch-9-full.{log,xml}`，对照 `var/test_runs/switch-9-vs-8.txt`（基线 `switch-8-full.xml`）。**新增变红 0。** **恢复 2**：`test_chief_loop::test_single_real_order_submission_path`、`test_phase_f_trade_stop::test_new_process_observes_stop_and_cannot_issue_or_submit`，第 8 组时属 worktree 环境失败，本次 worktree 已链接主仓库 `.venv`。**删除 528 个测试**（随读路由与资格机制退役：17 个整份文件与混合文件中的退役用例），其中 **13 个在第 8 组全量里是失败的**：9 个属第 8 组 worktree 环境（`test_phase_f_joint_cutover` 4、`test_phase_f_scoped_routes` 1、`test_phase_f_state_stop` 2、`test_dataflow_assurance` 1 的仓库外路径、`test_phase_f_persistent_runtime` 1 曾导入已删测试模块并已在 edaa936 修复），`test_cutover` 3 个已在 edaa936 修复，另 **1 个是长期既有失败**——`test_phase_f_schedule_runtime::test_committed_result_survives_control_record_crash_without_republication`（10-28 起登记），它测的冻结 → 交接协议随 `schedule_runtime.freeze/handover` 删除，不是修好。新增 31 个测试（`test_read_scope` 9、`test_trade_route_startup` 6、`test_tool_modules_unreachable` 6 等）全过。其余 20 个失败全部在第 8 组名单内。 |
 | 交易路径切换收尾全量（2026-11-12，`switch-trade-path-and-retire-r5` 10.4，本 change 权威测量） | `feat/rebuild_workflow_dataflow` 提交 3896f69（含第 9 组合入、10.2/10.3 文档与 Yahoo 取价修复），独立 detached worktree（`.venv` 链接主仓库、`PYTHONPATH=<worktree>/src`）以 `pytest -rfE --continue-on-collection-errors --junitxml=var/test_runs/switch-10-full.xml tests` 运行，73 分钟（本机 8 GB 内存、交换区 14.8/15 GB 已满，比第 9 组慢）。**21 failed / 3660 passed**；证据 `var/test_runs/switch-10-full.{log,xml}`，对照 `var/test_runs/switch-10-vs-9.txt`（基线 `switch-9-full.xml`，脚本 `var/test_runs/compare_junit.py`）。**删除 0、新增 5**（`test_runtime_close_history` 5 个，全过），**恢复 0**。**新增变红 1，归因环境**：`test_phase_f_trader_a::test_later_handoff_failure_preserves_first_receipt` 全量中 `KeyError: 'order_results'`——该测试的报价新鲜度按真实时钟（30–60 秒），全量期间进程因换页长时间停顿，报价在第二笔交接前已过期，交易提前以过期返回；自第 9 组基线以来交易路径代码未变（src 只改了 `data/runtime/market_data.py`，交易路径不调用），主仓库单独运行通过、整份 `test_phase_f_trader_a.py` 连跑 3 次 75/75 通过。其余 20 个失败与第 9 组名单逐项相同。 |
 
+#### 2026-12-13 长期失败清理（基于 607ed73，未重跑全量）
+
+起因：`ant-thesis-monitor` 7.2 回归时，101 个测试文件里有 33 例在新旧两个提交上都失败，多数没有登记，盖住了架构护栏新增的违规。
+本次逐例归因。命令：工作树内 `PYTHONPATH=$PWD/src <主目录>/.venv/bin/python -m pytest -q -p no:randomly <文件>`，不发真实模型请求。
+结果：33 例中 **30 例测试过时、已按现行规格修好并通过；3 例是真实违规，仍红**（见下面“仍红”）。没有改 `src/`。
+复测 18 个文件（上述 14 个，加同一夹具的 4 个）：`3 failed, 272 passed, 4 warnings in 468.74s (0:07:48)`，3 个失败即“仍红”三例。
+
+| 用例 | 例数 | 归因 | 处置 |
+|---|---:|---|---|
+| `test_phase_f_research_gate`：六角色、固定需求、损坏拦截、所选模式失败 | 12 | 重大事件路由 11-21 上线（e9d001b）后，层评审改用 `LayerVerdictEventView`、简报多一次 `ComponentBatchView` 评级，假模型不认识这两个输出格式，层评审失败并阻断下游 | 假模型补两种输出（`risk_claims` 必填，L4 没有风险命题，给空列表） |
+| 同文件：`test_actual_workflow_cli_…[fundamental-routine / sector-review]` | 2 | `workflow run` 自 10-20（29c6b4d）起先做数据产品健康检查，夹具只有一篇文档，被正确拒绝 | 该用例里健康检查替换为“健康”，并断言每个任务都被检查过；另加 1 例用真实检查，确认数据缺失时阻断且不调模型 |
+| `test_layer_review`（投影发布、失败不发布、单层失败） | 3 | 同上：层评审要读信息简报，替身 `_Store` 没有 `task_projection_envelopes` | 替身补该读取，返回空 |
+| `test_research` | 4 | 信息分析师只读目录登记的来源（ef97835），测试仍写旧来源名 `newsletter:SemiAnalysis`；生产采集写的是 `semianalysis` | 按采集管线的写法入库。失败用例改为现行行为：抽取失败即报错、不标已读、下次重试（原断言是“失败也标已读”）。另加“引文不在原文即丢弃”“第二次不再请求模型” |
+| `test_anthropic_consumer_boundaries` | 1 | 11-12 补回该来源的每周采集任务（b321b5b），11-19 看板加了中文注释；两处都不是消费 | 只放过这一个任务（限定命令、来源、数据集）和它的注释；加 1 例反向测试，确认其他写法仍判违规 |
+| `test_chain_regional_consumer` | 1 | 测试用了不存在的来源 id `kr_semi_exports`，也不在测试租约清单 | 改用真实 id `kr_semiconductor_exports`，并登记到 `conftest.TEST_ONLY_PERSISTENT_SOURCES` |
+| `test_evidence_ai_production_workflow` | 1 | 10-25（72186c0，用户要求）起三个观察器的读数并入链证据引擎，L1 声明了同名命题；测试仍断言“不得声明” | 改为断言每个观察器都有对应命题，且该命题的证人是四个数据来源 |
+| `test_evidence_work_adoption` | 1 | 证据观察员已并入层角色（`retired_consumers.evidence_observer → layer`） | 期望消费方改为 `layer` |
+| `test_layer_risk_and_events` | 1 | 引用已归档变更目录里的暂存命题文件；该命题 11-21 已写进层配置 | 改读现行配置里的同一条命题，开关开/关的断言不变 |
+| `test_schedule_owner_switch` | 1 | `fundamental-material` 上线后已列入初始负责人表，测试前提“没有负责人行”不再成立 | 显式删掉该行，重建“旧授权库”的前提 |
+| `test_sector_allocation` | 1 | 时间写死 2026-09-23，投影有效期 7 天，9-30 起全部过期，引用为空 | 改为相对当前时间；同文件其余用例也因此重新测到有效投影，而不是全部走缺失分支 |
+| `test_trade_schedules` | 1 | 共用夹具 `phase_d_frozen_harness.freeze_config` 把行业层裁成两层，但 12-07 起 GOOG 按业务拆层，风控配置引用了被裁掉的层，加载时被正确拒绝 | 夹具同步去掉指向被裁层的拆层；未知层名必须报错仍由 `test_risk_layer_split` 覆盖 |
+| `test_workflow_planning` | 1 | 写死 11 个标的，现为 19 个 | 与 `pead.yaml` 的名单逐个比对，不再写死个数 |
+
+**33 例之外一并恢复**：同一个 `freeze_config` 问题还让 `test_approval_cli`（1 失败 + 22 错误）、`test_phase_d_e2e`（1）、`test_chief`（1）
+自 12-07 起全红。它们不在那 101 个文件里，所以没被发现。**说明 33 不是全部红项**；当前全量失败数未知，以下一次全量测量为准。
+
+**仍红（真实违规，等用户审方案，不改测试）**
+
+| 用例 | 原因 | 处理 |
+|---|---|---|
+| `test_consumer_scan::test_the_live_bypass_check_now_covers_all_ten_roles`、`::test_only_trader_carries_a_provider_read_at_all` | `agents/layer/layer_review.py:88` 直接导入 `ats.data.sources.l1_lab_readings`（c9c3244，12-09 引入，没有登记例外） | 建议把读数台账移到 `ats.data.products` 下，两处调用改走该入口。试改过一次，这两例转绿，已撤回 |
+| `test_architecture_guards::test_the_guard_passes_on_the_current_tree_with_the_declared_exceptions` | 4 处违规：上面这处、`agents/sector/report.py:180` 的同一导入、`agents/thesis/inputs.py:66`、`:67` | 前两处同上；后两处由 ant-thesis-monitor 原会话处理。四处都修完才会转绿 |
+
+在转绿之前，跑这两个文件时要看**违规清单本身**，不能只看“本来就红”：多出上面 4 处以外的任何一处，都是新问题。
+**规格文字未同步（待定）**：`evidence/ai-production-penetration-observer`（“不得自动把该声明加入 Chain”）和
+`data/anthropic-economic-index`（“首版不得注入 Chain、Sector”）仍是 10-25 之前的口径，与已上线的 72186c0 不一致。
+上表 `test_evidence_ai_production_workflow` 按 72186c0 修正；规格文字要不要改，由用户定。
+
+不采用补登记例外的做法：规格 `workflow/architecture-guards` 规定例外须与违规同批声明，不得先违规后补登记。
+
 #### 历史权威测量
 
 | 项 | 值 |

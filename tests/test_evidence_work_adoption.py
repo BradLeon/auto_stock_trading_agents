@@ -37,7 +37,7 @@ def test_observer_uses_snapshot_and_profile_contracts_and_keeps_manifest():
         source_product="claude_ai", occupation="15-2031.00", products=products)
 
     assert [name for name, _ in products.calls] == ["snapshot", "profile"]
-    assert products.calls[0][1]["snapshot_consumer"] == "evidence_observer"
+    assert products.calls[0][1]["snapshot_consumer"] == "layer"   # the observer is not a consumer of its own (contract 3.x)
     assert products.calls[1][1]["period"] == "2026-05"
     assert packet["manifest"] == {"snapshot_id": "snapshot-1"}
     assert packet["source_access"] == "data_products_only"

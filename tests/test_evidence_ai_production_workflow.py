@@ -127,7 +127,7 @@ def test_disabled_configured_observer_is_not_registered(monkeypatch):
     assert result["status"] == "no_registered_observers"
 
 
-def test_ai_hardware_l1_declares_data_observer_outside_chain_claims():
+def test_ai_hardware_l1_declares_data_observers_separately_and_a_claim_for_each():
     l1 = load_sector_config("ai_hardware").layer_by_key("L1_app")
     assert l1 is not None
     by_claim = {item.claim_id: item for item in l1.evidence_observers}
@@ -142,7 +142,12 @@ def test_ai_hardware_l1_declares_data_observer_outside_chain_claims():
     assert by_claim["ai_frontier_labs_commercialization"].runner == "ai_commercialization"
     assert by_claim["ai_frontier_labs_commercialization"].claim_definition_version == "v1"
     assert "ramp_ai_index" not in by_claim["ai_frontier_labs_commercialization"].supplemental_sources
-    assert "ai_core_production_workflow_penetration" not in {claim.id for claim in l1.claims}
+    # Since 72186c0 (2026-10-25) the observers' readings enter the chain evidence engine, so every observer answers a
+    # claim the layer declares, spoken for by its data sources rather than by company witnesses.
+    claims = {claim.id: claim for claim in l1.claims}
+    assert set(by_claim) <= set(claims)
+    assert {w.entity for w in claims["ai_core_production_workflow_penetration"].witnesses} == \
+        {"US_CENSUS_BTOS", "US_RPS_GENAI", "RAMP_AI_INDEX", "ANTHROPIC_ECON_INDEX"}
 
 
 def test_layer_workflow_writes_default_markdown_and_shortcut_uses_same_dispatcher(

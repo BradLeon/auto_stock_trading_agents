@@ -323,6 +323,9 @@ def test_an_event_trigger_dropped_during_a_pause_is_skipped_not_missing(world):
 
 def test_a_research_workflow_added_after_initialization_is_registered_on_its_first_resume(world):
     """event-impact-routing 9.3: fundamental-material has no owner row in an authority initialized before it existed."""
+    # workflow_owners.yaml lists it since go-live (e9d001b), so recreate the older authority explicitly.
+    with closing(rt._connect(write=True)) as conn:
+        conn.execute("DELETE FROM schedule_scope_owners WHERE workflow='fundamental-material'")
     assert owners("fundamental-material") == set()
     entry = go(workflow="fundamental-material")
     assert entry["from_owner"] == "legacy" and entry["to_owner"] == "dispatcher"

@@ -4,6 +4,8 @@ are InformationBrief projections, and synthetic pead_event injection is gone."""
 
 from datetime import datetime, timezone
 
+import pytest
+
 import ats.data.research as research_src
 from ats.agents.information import extract as info_extract
 from ats.agents.pead.outputs import InsightBatchView, InsightItemView
@@ -32,6 +34,20 @@ def _batch(*articles):
     return research_src.AcquisitionBatch(tuple(articles))
 
 
+def _admit(store, *, key="imap-msg1") -> str:
+    """Publish ARTICLE the way the collection pipeline does (`article_ingest`): the source is the registered
+    catalog id, the only kind of source the information analyst is allowed to read. Returns the document id,
+    which is the article's identity downstream."""
+    from ats.data import document_assets
+
+    document = document_assets.ingest(
+        entity="SEMIANALYSIS", key=key, doc_type="research_article", text=ARTICLE.body, source="semianalysis",
+        source_url=ARTICLE.url, external_id=ARTICLE.id, title=ARTICLE.title,
+        published_at=ARTICLE.published_at.isoformat(), min_chars=1, store=store)
+    assert document is not None
+    return document.document_id
+
+
 def _view():
     return InsightBatchView(article_gist="Meta compute rental", insights=[
         InsightItemView(ticker="TSM", direction="bearish", impact_path="supply_chain",
@@ -40,19 +56,20 @@ def _view():
         InsightItemView(ticker="ZZZZ", direction="bullish", impact_path="direct",
                         summary="not in universe", confidence=0.9),
         InsightItemView(ticker="LITE", direction="neutral", impact_path="demand",
-                        summary="weak read-through", confidence=0.3),
+                        summary="weak read-through", evidence_quote="idle GPU capacity", confidence=0.3),
+        InsightItemView(ticker="AAOI", direction="bullish", impact_path="demand",
+                        summary="quote is not in the article", evidence_quote="record optical orders", confidence=0.9),
     ])
 
 
 def test_research_extracts_filters_and_publishes_briefs(monkeypatch):
     _pin_universe(monkeypatch)
-    monkeypatch.setattr(research_src, "fetch_batch", lambda since, **k: _batch(ARTICLE))
     monkeypatch.setattr(info_extract, "run_structured", lambda *a, **k: _view())
-    research_src.ingest(NOW, store=get_store())
+    _admit(get_store())
 
     insights = info_extract.run(use_llm=True)
 
-    # ZZZZ (not in universe) dropped; TSM + LITE kept.
+    # ZZZZ (not in universe) and AAOI (quote not in the article) dropped; TSM + LITE kept.
     assert {i.ticker for i in insights} == {"TSM", "LITE"}
     stored = get_store().recent_insights()
     assert {r["ticker"] for r in stored} == {"TSM", "LITE"}
@@ -69,24 +86,34 @@ def test_research_extracts_filters_and_publishes_briefs(monkeypatch):
 
 def test_research_dedups_articles_on_second_run(monkeypatch):
     _pin_universe(monkeypatch)
-    monkeypatch.setattr(research_src, "fetch_batch", lambda since, **k: _batch(ARTICLE))
-    monkeypatch.setattr(info_extract, "run_structured", lambda *a, **k: _view())
-    research_src.ingest(NOW, store=get_store())
-    info_extract.run(use_llm=True)
-    assert info_extract.run(use_llm=True) == []          # article already seen
+    calls = []
+    monkeypatch.setattr(info_extract, "run_structured", lambda *a, **k: calls.append(1) or _view())
+    _admit(get_store())
+    assert len(info_extract.run(use_llm=True)) == 2
+    assert info_extract.run(use_llm=True) == []          # this version is already processed
+    assert len(calls) == 1                               # and the model is not asked again
     assert len(get_store().recent_insights()) == 2   # not 4
 
 
-def test_research_llm_failure_still_marks_article_seen(monkeypatch):
-    monkeypatch.setattr(research_src, "fetch_batch", lambda since, **k: _batch(ARTICLE))
-    research_src.ingest(NOW, store=get_store())
+def test_research_llm_failure_fails_the_run_and_leaves_the_article_retryable(monkeypatch):
+    """A failed extraction is not "nothing to report": it fails loudly and the next run tries the article again."""
+    _pin_universe(monkeypatch)
+    store = get_store()
+    document_id = _admit(store)
 
     def boom(*a, **k):
         raise RuntimeError("LLM down")
 
     monkeypatch.setattr(info_extract, "run_structured", boom)
-    assert info_extract.run(use_llm=True) == []
-    assert get_store().article_seen("imap:msg1")
+    with pytest.raises(RuntimeError, match="extraction failed"):
+        info_extract.run(use_llm=True)
+    assert not store.article_seen(document_id)
+    assert store.recent_insights() == []
+    assert store.task_projection_envelopes(agent_role="information_brief") == []
+
+    monkeypatch.setattr(info_extract, "run_structured", lambda *a, **k: _view())
+    assert {i.ticker for i in info_extract.run(use_llm=True)} == {"TSM", "LITE"}
+    assert store.article_seen(document_id)
 
 
 def test_shared_ingestion_feeds_both_consumers_without_refetch(monkeypatch):
@@ -162,22 +189,22 @@ def test_pead_research_allows_only_semianalysis_partial_previews():
 def test_research_uses_stable_document_id_for_pre_metadata_article(monkeypatch):
     _pin_universe(monkeypatch)
     migrated = ARTICLE.model_copy(update={"id": "SEMIANALYSIS:imap-123:research_article"})
-    monkeypatch.setattr(research_src, "stored_articles", lambda *_args, **_kwargs: [migrated])
     monkeypatch.setattr(info_extract, "run_structured", lambda *a, **k: _view())
     store = get_store()
     from ats.data import document_assets
 
     document_assets.ingest(
         entity="SEMIANALYSIS", key="imap-123", doc_type="research_article",
-        text=migrated.body, source=migrated.source, source_url=migrated.url,
+        text=migrated.body, source="semianalysis", source_url=migrated.url,
         external_id="", title=migrated.title, published_at=migrated.published_at.isoformat(),
         min_chars=1, store=store)
 
     info_extract.run(use_llm=True, since=NOW)
 
-    assert store.document_processing(
-        document_id="SEMIANALYSIS:imap-123:research_article", consumer="information",
-        processor_version=info_extract.PROCESSOR_VERSION)
+    # The processor version carries a digest of everything that shapes the extraction, after the fixed prefix.
+    runs = store.document_processing(document_id=migrated.id, consumer="information")
+    assert len(runs) == 1
+    assert runs[0]["processor_version"].startswith(info_extract.PROCESSOR_VERSION + ":")
 
 
 def test_stored_articles_does_not_invent_publish_time_for_pre_metadata_records(monkeypatch, tmp_path):

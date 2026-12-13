@@ -37,6 +37,14 @@ def freeze_config(tmp_path, monkeypatch, *, targets=("COHR",),
     for layer, key in zip(cfg["layers"], layers):
         layer["key"] = key
     path.write_text(yaml.safe_dump(cfg))
+    # risk.yaml may split an instrument over layers this trimmed universe does not have (GOOG since 2026-12-07); the
+    # loader refuses unknown layer names (tests/test_risk_layer_split.py), so drop those splits from the copy too.
+    path = root / "risk.yaml"
+    cfg = yaml.safe_load(path.read_text())
+    for meta in (cfg.get("instruments") or {}).values():
+        if set(meta.get("layer_split") or {}) - set(layers):
+            meta.pop("layer_split")
+    path.write_text(yaml.safe_dump(cfg, allow_unicode=True))
     monkeypatch.setenv("ATS_CONFIG_DIR", str(root))
     reset_config_cache()
     return root

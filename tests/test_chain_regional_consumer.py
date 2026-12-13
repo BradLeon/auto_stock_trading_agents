@@ -74,7 +74,7 @@ def test_chain_regional_reads_platform_levels_and_derivations(monkeypatch, tmp_p
         SourceDef(id="tw_ic_exports", label="台湾 IC 出口", adapter="tw_mof",
                   entity="TW_IC_EXPORT", stance="regulator", observation_type="regulatory",
                   cadence="monthly", concepts=["supply_tightness"], direction_from=["yoy", "mom"]),
-        SourceDef(id="kr_semi_exports", label="韩国半导体出口", adapter="kr_ecos",
+        SourceDef(id="kr_semiconductor_exports", label="韩国半导体出口", adapter="kr_ecos",
                   entity="KR_SEMI_EXPORT", stance="regulator", observation_type="regulatory",
                   cadence="monthly", concepts=["supply_tightness"], direction_from=["yoy", "mom"]),
     )

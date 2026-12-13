@@ -1,6 +1,7 @@
 import pytest
 
 from ats.agent.task_projection import ProjectionScope
+from ats.config import load_pead_global
 from ats.workflow.planning import (build_plan, task_config_hashes, task_registry,
                                    validate_task_registry)
 from ats.workflow.run_contracts import (ContractError, TaskRegistry, TriggerContext,
@@ -49,8 +50,10 @@ def test_ai_hardware_decision_plan_fans_out_and_pins_exact_dependency_instances(
     for task in plan.tasks:
         by_task.setdefault(task.task_id, []).append(task)
     assert len(by_task["layer-review"]) == 8
-    assert len(by_task["information-brief"]) == 11
-    assert len(by_task["fundamental-routine"]) == 11
+    # One instance per configured target, compared by name: the list is operational config and grows (11 -> 19).
+    targets = load_pead_global()["targets"]
+    for task_id in ("information-brief", "fundamental-routine"):
+        assert sorted(item.scope.id for item in by_task[task_id]) == sorted(targets)
     assert len(by_task["sector-review"][0].dependencies) == 8
     info_keys = {item.instance_key for item in by_task["information-brief"]}
     for fundamental in by_task["fundamental-routine"]:

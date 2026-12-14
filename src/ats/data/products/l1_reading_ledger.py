@@ -65,7 +65,7 @@ def reading_ledger(products) -> list[dict[str, str]]:
     adoption = _safe(lambda: ramp_paid_adoption_snapshot(products, scope="adoption_overall_models"), {})
     adoption_vendors = {str(r.get("entity_id") or "") for r in adoption.get("rows") or []}
     routing = _safe(lambda: openrouter_author_share_series(products), {})
-    routing_weeks = len(routing.get("complete_periods") or routing.get("periods") or [])
+    routing_weeks = len(readings.weekly_run(routing.get("complete_periods") or routing.get("periods") or []))
     for entity, names in readings.LABS.items():
         label = names["label"]
         point = by_key.get(("ramp_token_spend_share", entity))
@@ -75,7 +75,7 @@ def reading_ledger(products) -> list[dict[str, str]]:
         else:
             covered = spend.get("status") == "ok" and names["ramp_maker"] in spend_makers
             rows.append(_entry(four, f"{label} 企业付费份额", source, THIN if covered else UNCOVERED,
-                               f"不足 {2 * readings.SHARE_WINDOW_WEEKS} 个完整周" if covered else "Ramp 没有该厂商的花费份额行",
+                               f"不足 {2 * readings.SHARE_WINDOW_WEEKS} 个连续完整周（间隔 7 天）" if covered else "Ramp 没有该厂商的花费份额行",
                                entity))
         point = by_key.get(("ramp_vendor_adoption", entity))
         source = "Ramp 按厂商的企业付费采用率（不是市场份额）"
@@ -90,7 +90,7 @@ def reading_ledger(products) -> list[dict[str, str]]:
         source = "OpenRouter token 份额（开发者路由用量，不是收入）"
         rows.append(_from_point(four, f"{label} 路由份额", source, point) if point else _entry(
             four, f"{label} 路由份额", source, THIN if routing.get("status") == "ok" else UNCOVERED,
-            f"只有 {routing_weeks} 个完整周，需 {2 * readings.SHARE_WINDOW_WEEKS} 个", entity))
+            f"只有 {routing_weeks} 个连续完整周，需 {2 * readings.SHARE_WINDOW_WEEKS} 个", entity))
         point = by_key.get(("benchmark_leads", entity))
         source = "前沿评测矩阵（只计第三方评测；能力代理）"
         rows.append(_from_point(four, f"{label} 评测领先", source, point) if point else _entry(
@@ -136,7 +136,7 @@ def reading_ledger(products) -> list[dict[str, str]]:
         point = economics.get(series)
         rows.append(_from_point(five, item, source, point) if point else _entry(
             five, item, source, THIN, "可比季度不足以判趋势；不出观测", "ANTHROPIC"))
-    # TODO(l1-model-layer-coverage 6.2): the four rows below are shown, never observed, until their history is long
+    # TODO(ant-data-followups 4.1-4.4): the four rows below are shown, never observed, until their history is long
     # enough -- flagship price (~2027-01-26, 60 days of listed prices), estimated spend share (same date, above),
     # cost per capability (needs a compliant per-task cost source) and commitment coverage (3 comparable periods).
     # When a reader is added, emit its SeriesPoint from unit_economics_points / lab_competition_points and let the

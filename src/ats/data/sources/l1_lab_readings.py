@@ -17,7 +17,7 @@ company disclosure.  Nothing here calls a model.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from ...schemas.chain import SeriesPoint
@@ -67,6 +67,22 @@ def _window_change(values: list[tuple[str, float]], weeks: int = SHARE_WINDOW_WE
     previous = [v for _, v in values[-2 * weeks:-weeks]]
     now, before = sum(latest) / weeks, sum(previous) / weeks
     return before, now, ((now - before) / before) if before else None
+
+
+def weekly_run(periods) -> list[str]:
+    """The unbroken 7-day run that ends at the newest period, oldest first; a gap ends it.
+
+    Ramp labels some weeks by their Sunday and others by their Friday, so one calendar week can appear twice.
+    Taking "the last 8 points" mixed overlapping weeks into both windows (2026-12-14); stepping back 7 days from the
+    newest label keeps to one labelling, the same way the signed check in `scripts/ant_indicator_check.py` does.
+    """
+    known = set(periods)
+    if not known:
+        return []
+    run = [max(known)]
+    while (earlier := (date.fromisoformat(run[0]) - timedelta(days=7)).isoformat()) in known:
+        run.insert(0, earlier)
+    return run
 
 
 def _quarter_label(day: str) -> str:
@@ -161,9 +177,8 @@ def _ramp_spend_share(products) -> list[SeriesPoint]:
                           for label in BACKGROUND_LABS.values() if weeks and weeks[-1] in table.get(label, {}))
     points = []
     for entity, names in LABS.items():
-        series = [(week, table[names["ramp_maker"]][week]) for week in weeks
-                  if week in table.get(names["ramp_maker"], {})]
-        series = series[-2 * SHARE_WINDOW_WEEKS:]
+        shares = table.get(names["ramp_maker"], {})
+        series = [(week, shares[week]) for week in weekly_run(shares)][-2 * SHARE_WINDOW_WEEKS:]
         if len(series) < 2 * SHARE_WINDOW_WEEKS or series[-1][0] != weeks[-1]:
             continue
         window = _window_change(series)
@@ -226,7 +241,8 @@ def _openrouter_share(products) -> list[SeriesPoint]:
                           for label in ("xAI", "DeepSeek") if weeks[-1] in table.get(label.lower(), {}))
     points = []
     for entity, names in LABS.items():
-        series = [(week, table.get(names["openrouter"], {}).get(week, 0.0)) for week in weeks][-2 * SHARE_WINDOW_WEEKS:]
+        series = [(week, table.get(names["openrouter"], {}).get(week, 0.0)) for week in weekly_run(weeks)
+                  ][-2 * SHARE_WINDOW_WEEKS:]
         window = _window_change(series)
         if window is None:
             continue

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import ats.data.sources.governed_observer as g
@@ -37,6 +37,43 @@ def test_share_direction_needs_two_full_windows():
     assert (before, now) == (10.0, 12.0) and abs(rate - 0.2) < 1e-9
     assert L._direction(rate, L.SHARE_CHANGE_THRESHOLD) == "up"
     assert L._direction(0.05, L.SHARE_CHANGE_THRESHOLD) == "flat"
+
+
+def _weeks(end, count):
+    return [(date.fromisoformat(end) - timedelta(days=7 * i)).isoformat() for i in reversed(range(count))]
+
+
+def _ramp(monkeypatch, shares):
+    import ats.data.products.ramp_ai_index as ramp
+
+    rows = [{"maker": maker, "period": week, "value": value} for maker, s in shares.items() for week, value in s.items()]
+    monkeypatch.setattr(ramp, "ramp_token_spend_share_series", lambda products: {
+        "status": "ok", "rows": rows, "periods": sorted({r["period"] for r in rows})})
+    return {p.entity: p for p in L._ramp_spend_share("P")}
+
+
+def test_weeks_labelled_by_two_weekdays_are_not_mixed(monkeypatch):
+    # 2026-12-04 in production: Sunday labels sat between the Friday ones, so "the last 8 points" spanned 5 weeks
+    # and Google's flat share (1.66 -> 1.71) was recorded as rising (1.39 -> 1.71).
+    friday = dict(zip(_weeks("2026-12-04", 8), [1.87, 1.97, 1.41, 1.38, 1.38, 1.48, 1.68, 2.31]))
+    sunday = dict(zip(_weeks("2026-11-15", 3), [1.39, 1.41, 1.36]))
+    point = _ramp(monkeypatch, {"Google": friday | sunday})["GOOG"]
+
+    assert (point.direction, point.period) == ("flat", "2026-12-04") and abs(point.value - 1.7125) < 1e-3
+    assert "近 4 周均值 1.7% vs 前 4 周 1.7%" in point.evidence_span
+
+
+def test_a_missing_week_produces_no_share_observation(monkeypatch):
+    weeks = dict.fromkeys(_weeks("2026-12-04", 12), 50.0)
+    assert "ANTHROPIC" in _ramp(monkeypatch, {"Anthropic": weeks})
+    weeks.pop("2026-11-06")
+    assert _ramp(monkeypatch, {"Anthropic": weeks}) == {}
+
+    import ats.data.products.openrouter_rankings as orr
+    monkeypatch.setattr(orr, "openrouter_author_share_series", lambda products: {
+        "status": "ok", "complete_periods": sorted(weeks),
+        "rows": [{"author": "anthropic", "period": w, "share": 0.05} for w in weeks]})
+    assert L._openrouter_share("P") == []
 
 
 def test_a_self_reported_or_single_lab_score_is_never_a_lead():
@@ -167,7 +204,7 @@ def _ledger(monkeypatch, *, quarters=2, competition=(), economics=()):
     monkeypatch.setattr(ramp, "ramp_paid_adoption_snapshot", lambda products, scope: {
         "status": "ok", "rows": [{"entity_id": "RAMP_VENDOR:ANTHROPIC"}, {"entity_id": "RAMP_VENDOR:OPENAI"}]})
     monkeypatch.setattr(orr, "openrouter_author_share_series", lambda products: {"status": "ok",
-                                                                                 "complete_periods": ["w"] * 5})
+                                                                                 "complete_periods": _weeks("2026-12-07", 5)})
     monkeypatch.setattr(orr, "openrouter_estimated_spend_share_series", lambda products, author: {
         "weeks": [], "price_history_start": "2026-11-27"})
     monkeypatch.setattr(orr, "openrouter_model_price_series", lambda products, author: {

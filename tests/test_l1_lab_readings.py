@@ -56,7 +56,7 @@ def test_direct_observers_read_products_without_a_packet(monkeypatch):
     seen = {}
     monkeypatch.setattr(L, "lab_competition_points", lambda products: seen.setdefault("lab", ["x"]))
     monkeypatch.setattr("ats.data.products.base.get_data_products", lambda: "P")
-    monkeypatch.setattr(g, "_observe", lambda observer: (_ for _ in ()).throw(AssertionError("no packet")))
+    monkeypatch.setattr(g, "_observe", lambda observer, products: (_ for _ in ()).throw(AssertionError("no packet")))
     assert g.fetch(observer=g.LAB_COMPETITION) == ["x"]
 
 
@@ -66,7 +66,7 @@ def test_company_disclosed_revenue_joins_commercialization_even_when_the_packet_
         ("2026", "09-30", 16956e6))]
     monkeypatch.setattr(L, "_disclosure_rows", lambda products: rows)
     monkeypatch.setattr("ats.data.products.base.get_data_products", lambda: "P")
-    monkeypatch.setattr(g, "_observe", lambda observer: {"status": "unavailable"})
+    monkeypatch.setattr(g, "_observe", lambda observer, products: {"status": "unavailable"})
 
     [point] = g.fetch(observer=g.COMMERCIALIZATION)
     assert (point.entity, point.source_entity, point.stance, point.observation_type) == (

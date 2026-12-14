@@ -119,8 +119,50 @@ def test_raw_capability_counts_come_from_the_packet():
 
 
 def test_an_observer_that_is_not_ok_yields_no_points(monkeypatch):
-    monkeypatch.setattr(g, "_observe", lambda observer: {"status": "unavailable"})
+    monkeypatch.setattr(g, "_observe", lambda observer, products: {"status": "unavailable"})
     assert g.fetch(observer=g.PRODUCTION) == []
+
+
+class _Products:
+    """Only the product methods the adapter may call, with canned bundles."""
+
+    def __init__(self):
+        self.asked = []
+
+    def ai_adoption_evidence_bundle(self, **kw):
+        self.asked.append(kw)
+        axis = {"label": "企业采用广度", "source_id": "btos", "period": "111", "headline": {"value": 22.4},
+                "trend": {"status": "expanding", "net_change_pp": 1.2, "periods": ["109", "110", "111"]},
+                "statistical_unit": "firms", "denominator": "all firms"}
+        return {"status": "ok", "manifest": {"snapshot_id": "bundle-snapshot"}, "axes": {"enterprise_breadth": axis}}
+
+    def ramp_paid_adoption_snapshot(self, *, scope):
+        assert scope == "adoption_overall"
+        return {"status": "ok", "rows": [{"period": f"2026-{m:02d}", "value": v}
+                                         for m, v in ((9, 40.0), (10, 42.0), (11, 45.6))]}
+
+
+def test_the_production_reading_comes_from_data_products_under_the_observers_snapshot():
+    products = _Products()
+    points = {p.concept: p for p in g.production_points(g._observe(g.PRODUCTION, products))}
+    assert points["enterprise_ai_adoption_breadth"].value == 22.4
+    ramp = points["paid_ai_procurement"]
+    assert (ramp.period, ramp.value, ramp.direction) == ("2026-11", 45.6, "up")
+    assert products.asked == [{"snapshot_consumer": "layer",
+                               "snapshot_purpose": f"{g.PRODUCTION}:v2:ai_hardware:L1_app"}]
+
+
+def test_a_failing_ramp_read_does_not_block_the_other_axes():
+    products = _Products()
+    products.ramp_paid_adoption_snapshot = lambda **kw: (_ for _ in ()).throw(RuntimeError("down"))
+    points = g.production_points(g._observe(g.PRODUCTION, products))
+    assert [p.concept for p in points] == ["enterprise_ai_adoption_breadth"]
+
+
+def test_an_observer_the_layer_does_not_enable_reads_nothing(monkeypatch):
+    layer = SimpleNamespace(key="L1_app", evidence_observers=[SimpleNamespace(enabled=False, claim_id=g.PRODUCTION)])
+    monkeypatch.setattr("ats.config.load_sector_config", lambda name: SimpleNamespace(layers=[layer]))
+    assert g._observe(g.PRODUCTION, None)["status"] == "unavailable"
 
 
 def test_collect_publishes_the_reading_each_observation_cites(monkeypatch):

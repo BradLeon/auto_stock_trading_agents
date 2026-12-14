@@ -327,7 +327,7 @@ def _revenue_direction(products) -> list[SeriesPoint]:
     # observer already judged, quoted with its source so it is never read as a company figure.
     from . import governed_observer
 
-    packet = governed_observer._observe(governed_observer.COMMERCIALIZATION)
+    packet = governed_observer._observe(governed_observer.COMMERCIALIZATION, products)
     if packet.get("status") == "ok":
         for point in governed_observer.commercialization_points(packet):
             if point.entity == "OPENAI" and point.concept == "frontier_revenue_scale_trend":

@@ -210,3 +210,30 @@ def test_sector_may_only_read_layer_projections():
              if v.kind == "cross_role_read"
              and v.module.startswith("src/ats/agents/sector")]
     assert found == []
+
+
+# The one data-layer module that still reaches into an agent: it asks the disclosure extractor (a model call) for
+# candidate figures.  Known and listed so that it cannot grow; remove the entry when the extractor is injected.
+DATA_LAYER_AGENT_IMPORTS = {"src/ats/data/pipelines/structured/disclosure_metrics.py"}
+
+
+def test_the_data_layer_does_not_import_agents():
+    """Data serves agents, never the reverse (docs/ARCHITECTURE.md, section 4)."""
+    import ast
+
+    root = guards.REPO_ROOT
+    found = set()
+    for path in sorted((root / "src" / "ats" / "data").rglob("*.py")):
+        package = path.relative_to(root / "src").parent.parts
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = package[:len(package) - node.level + 1] if node.level else ()
+                module = ".".join([*base, *([node.module] if node.module else [])])
+                names = [module, *(f"{module}.{alias.name}" for alias in node.names)]
+            else:
+                continue
+            if any(name == "ats.agents" or name.startswith("ats.agents.") for name in names):
+                found.add(path.relative_to(root).as_posix())
+    assert found == DATA_LAYER_AGENT_IMPORTS

@@ -2,7 +2,7 @@
 
 The three L1 observers (AI production adoption, frontier-lab commercialisation, raw capability) already read governed
 datasets through DataProducts and already apply their own, versioned trend rules.  This adapter does not recompute any
-of that.  It reads each observer's packet and turns every governed reading into one `SeriesPoint` that arrives already
+of that.  It reads the same data products those observers report from and turns every governed reading into one `SeriesPoint` that arrives already
 interpreted -- speaker (entity, stance), concept, direction and a deterministic, re-checkable evidence line -- so the
 claim engine (corroboration, stance classes, adjudication, assessments) treats it exactly like a customs series.
 
@@ -176,17 +176,63 @@ CONVERTERS: dict[str, Callable[[dict[str, Any]], list[SeriesPoint]]] = {
 }
 
 
-def _observe(observer: str) -> dict[str, Any]:
-    """Run the observer exactly as the layer configures it (sections, primary sources, definition version)."""
-    from ...agents.evidence import layer_runner
+# The data products below are the ones the L1 observers report from (`agents/evidence`), read under the same consumer
+# and purpose, so both sides share one governed snapshot.  This module never imports an agent.
+SCOPE = ("ai_hardware", "L1_app")
+CONSUMER = "layer"
+OPENROUTER_SECTION = "openrouter_routed_usage_and_competition"
+
+
+def _production_packet(products, ref) -> dict[str, Any]:
+    from ..products.ai_adoption_bundle import paid_procurement_axis, source_axis_rows
+
+    bundle = products.ai_adoption_evidence_bundle(snapshot_consumer=CONSUMER,
+                                                  snapshot_purpose=":".join((PRODUCTION, "v2", *SCOPE)))
+    try:
+        ramp = products.ramp_paid_adoption_snapshot(scope="adoption_overall")
+    except Exception as exc:  # noqa: BLE001 - one source must not block the other axes
+        log.warning("governed observer: Ramp adoption unavailable: %s", exc)
+        ramp = {}
+    return {"status": bundle.get("status"), "snapshot_manifest": bundle.get("manifest"),
+            "axis_overview": [*source_axis_rows(bundle), paid_procurement_axis(ramp)]}
+
+
+def _commercialization_packet(products, ref) -> dict[str, Any]:
+    purpose = f"{COMMERCIALIZATION}:{ref.claim_definition_version}"
+    revenue = products.frontier_labs_revenue_evidence_bundle(
+        snapshot_consumer=CONSUMER, snapshot_purpose=":".join((purpose, *SCOPE)))
+    routed = None
+    if OPENROUTER_SECTION in ref.evidence_sections or any(
+            item.get("claim_id") == OPENROUTER_SECTION for item in ref.supplemental_claims):
+        routed = products.openrouter_token_evidence_bundle(
+            snapshot_consumer=CONSUMER, snapshot_purpose=":".join((purpose, "openrouter", *SCOPE)))
+    readable = revenue.get("status") == "ok" or (routed or {}).get("status") in {"ok", "insufficient_history"}
+    return {"status": "ok" if readable else "unavailable", "snapshot_manifest": revenue.get("manifest"),
+            "companies": revenue.get("companies") or [], "openrouter": routed}
+
+
+def _raw_capability_packet(products, ref) -> dict[str, Any]:
+    return {**products.frontier_ai_capability_evidence_bundle(
+        snapshot_consumer=CONSUMER, snapshot_purpose=f"{RAW_CAPABILITY}:{ref.claim_definition_version}"),
+        "claim_id": RAW_CAPABILITY}
+
+
+PACKETS: dict[str, Callable[[Any, Any], dict[str, Any]]] = {
+    PRODUCTION: _production_packet,
+    COMMERCIALIZATION: _commercialization_packet,
+    RAW_CAPABILITY: _raw_capability_packet,
+}
+
+
+def _observe(observer: str, products) -> dict[str, Any]:
+    """The governed readings behind one L1 observer, when the layer configuration enables it."""
     from ...config import load_sector_config
 
-    layer = next(item for item in load_sector_config("ai_hardware").layers if item.key == "L1_app")
-    runners, error = layer_runner._configured_observers(list(layer.evidence_observers))
-    if error or observer not in runners:
-        return {"status": "unavailable", "reason": (error or {}).get("reason") or f"{observer} 未在 L1 配置启用"}
-    return runners[observer](periods=None, as_of=None, chart_dir="", products=None,
-                             workflow_scope={"sector": "ai_hardware", "layer": "L1_app"})
+    layer = next(item for item in load_sector_config(SCOPE[0]).layers if item.key == SCOPE[1])
+    ref = next((item for item in layer.evidence_observers if item.enabled and item.claim_id == observer), None)
+    if ref is None:
+        return {"status": "unavailable", "reason": f"{observer} 未在 L1 配置启用"}
+    return PACKETS[observer](products, ref)
 
 
 def _direct_readers() -> dict[str, Callable[[Any], list[SeriesPoint]]]:
@@ -205,7 +251,8 @@ def fetch(*, lookback_months: int = 6, observer: str, **_ignored: Any) -> list[S
         return direct[observer](get_data_products())
     if observer not in CONVERTERS:
         raise ValueError(f"unknown governed observer {observer!r}")
-    packet = _observe(observer)
+    products = get_data_products()
+    packet = _observe(observer, products)
     points = CONVERTERS[observer](packet) if packet.get("status") == "ok" else []
     if observer == COMMERCIALIZATION:
         # The company-disclosed revenue series (Anthropic's 424B4 / S-1 quarters) is its own speaker and its own
@@ -213,7 +260,7 @@ def fetch(*, lookback_months: int = 6, observer: str, **_ignored: Any) -> list[S
         from .l1_lab_readings import disclosure_revenue_points
 
         try:
-            points += disclosure_revenue_points(get_data_products())
+            points += disclosure_revenue_points(products)
         except Exception as exc:  # noqa: BLE001 - the third-party readings still stand without it
             log.warning("governed observer: company-disclosed revenue unavailable: %s", exc)
     return points

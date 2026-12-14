@@ -64,7 +64,7 @@ Observer SHALL 在任务生产化轴继续分别陈述 occupation/task 可见单
 
 系统 SHALL 提供 `ats evidence layer --sector <sector> --layer <layer>`，只运行该 layer 的已启用
 `evidence_observers` 声明，默认持久化 Markdown 和图表并打印路径。该声明 SHALL 与 Chain `claims` 分离：
-前者选择受治理只读数据 Observer，后者仍服务公司证人、归因与 Chain。有效但无声明 layer SHALL 返回
+前者选择受治理只读数据 Observer，后者服务证人、归因与 Chain。Observer 的读数 MAY 经证据来源声明（`config/data/sources.yaml`）作为带说话人、维度与方向的证据进入 L1 命题判读；历史不足或不可用 SHALL NOT 产出证据，也不得当作持平。有效但无声明 layer SHALL 返回
 `no_registered_observers`；未知 runner、重复 claim 或不匹配的 claim/runner SHALL 返回明确配置错误；命令
 不得运行其他 L1–L8 层来替代。
 
@@ -72,7 +72,7 @@ Observer SHALL 在任务生产化轴继续分别陈述 occupation/task 可见单
 - **WHEN** `ai_hardware/L1_app.evidence_observers` 启用或停用
   `ai_core_production_workflow_penetration / ai_production_penetration`
 - **THEN** `ats evidence layer` SHALL 相应运行该命题或返回 `no_registered_observers`
-- **AND** SHALL NOT 自动把该声明加入 Chain、PEAD、Chief、组合、风控或交易 workflow
+- **AND** SHALL NOT 因该声明自动新增 Chain 命题，也不得直接注入 PEAD、Chief、组合、风控或交易 workflow
 
 ### Requirement: 趋势状态必须表达中期方向而非逐期单调性
 各来源趋势 SHALL 按来源原生时间顺序计算，并至少披露起点、终点、净变化、线性斜率、相邻变化方向一致率、可比期间数、实质变化阈值和判断步骤。单个非实质或不改变整体方向的小幅回撤 SHALL NOT 单独导致 `mixed`；只有净变化不明确、线性方向与端点方向冲突或正负实质变化均占显著比例时才可判为 `mixed`。BTOS SHALL 在可用时同时披露 standard error，状态 SHALL 明确是描述性趋势而非统计显著性结论。

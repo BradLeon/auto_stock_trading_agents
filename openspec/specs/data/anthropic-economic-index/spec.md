@@ -174,7 +174,7 @@
 
 ### Requirement: L1 消费者遵守证据陈述边界
 
-Evidence Observer SHALL 只通过受治理的数据产品读取本来源，不得直接访问 Hugging Face 或物理表。事实层可以陈述 Claude 使用量的职业分布、自动化占比变化和可见任务覆盖变化；SHALL NOT 由本数据直接推断员工采用率、岗位替代数量或企业席位渗透。首版 SHALL NOT 将本数据直接注入 PEAD、Chain、Macro、Sector、Chief 或交易决策 workflow。
+Evidence Observer SHALL 只通过受治理的数据产品读取本来源，不得直接访问 Hugging Face 或物理表。事实层可以陈述 Claude 使用量的职业分布、自动化占比变化和可见任务覆盖变化；SHALL NOT 由本数据直接推断员工采用率、岗位替代数量或企业席位渗透。其读数 MAY 经证据来源声明（`config/data/sources.yaml`）作为带说话人、维度与方向的证据进入 L1 命题判读；历史不足或不可用 SHALL NOT 产出证据，也不得当作持平。SHALL NOT 将本数据直接注入 PEAD、Macro、Sector、Chief、风控或交易决策 workflow；Sector 与 Chief 只能经层评审结论间接用到。
 
 #### Scenario: Usage Share 上升
 - **WHEN** 某职业的 Usage Share 环比上升

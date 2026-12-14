@@ -130,9 +130,8 @@
 
 修后 15 个相关文件：`327 passed`，护栏清单为空。此后这两个文件再红就是新问题。
 
-**规格文字未同步（待定）**：`evidence/ai-production-penetration-observer`（“不得自动把该声明加入 Chain”）和
-`data/anthropic-economic-index`（“首版不得注入 Chain、Sector”）仍是 10-25 之前的口径，与已上线的 72186c0 不一致。
-上表 `test_evidence_ai_production_workflow` 按 72186c0 修正；规格文字要不要改，由用户定。
+**规格文字已同步（12-14，用户同意）**：L1 三个观察器与 `data/anthropic-economic-index` 的主规格原写“不得进入 Chain”，
+是 10-25（72186c0）之前的口径；现改为读数可作为 L1 命题的证据，仍不得直接注入 PEAD、主理人、风控或交易。
 
 不采用补登记例外的做法：规格 `workflow/architecture-guards` 规定例外须与违规同批声明，不得先违规后补登记。
 

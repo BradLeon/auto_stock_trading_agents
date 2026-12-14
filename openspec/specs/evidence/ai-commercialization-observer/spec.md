@@ -71,7 +71,7 @@ Observer SHALL 输出独立机器 packet 和 compact Agent context，包含 clai
 - **AND** 无需额外 shadow promotion 命令
 
 ### Requirement: 新 Observer 不得影响其他层和既有生产化判断
-商业化 Observer SHALL 只挂载到 `ai_hardware/L1_app`，不修改其他 sector/layer Observer，也不进入 Chain、评分、组合、风控或交易 workflow。它的不可用、冲突或趋势状态 SHALL NOT 改写现有生产化与应用扩散 Observer 的 claim/version/overall status。
+商业化 Observer SHALL 只挂载到 `ai_hardware/L1_app`，不修改其他 sector/layer Observer，也不直接注入 PEAD、Chief、评分、组合、风控或交易 workflow。其读数 MAY 经证据来源声明（`config/data/sources.yaml`）作为带说话人、维度与方向的证据进入 L1 命题判读；历史不足或不可用 SHALL NOT 产出证据，也不得当作持平。它的不可用、冲突或趋势状态 SHALL NOT 改写现有生产化与应用扩散 Observer 的 claim/version/overall status。
 
 #### Scenario: 商业化数据源不可用
 - **WHEN** Sacra 与历史补充均无法提供有效数据

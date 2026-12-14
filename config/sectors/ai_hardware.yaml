@@ -43,8 +43,8 @@ layers:
   - key: L1_app
     label: L1 AI应用层（Token经济）
     question: 谁在消耗算力？Token 需求是否仍在加速？
-    # 受治理数据的只读 Evidence 命题；与下方（当前仍为草案）的 Chain claims 完全分离。
-    # 它不进入公司证人、corroboration、评分或交易工作流。
+    # 受治理数据的只读观察器，声明与下方 claims 分开；读数经 config/data/sources.yaml 的 l1_* 来源作为证据进入 claims 判读，
+    # 不直接注入 PEAD、主理人、风控或交易。
     evidence_observers:
       - claim_id: ai_core_production_workflow_penetration
         claim_definition_version: v3

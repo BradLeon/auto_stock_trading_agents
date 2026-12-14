@@ -282,7 +282,7 @@ layers:
                   营业成本只有年初至今数，能相减才列季度。是代理，不是公司披露的毛利
             # 暂缺：OpenAI（只有零星报道，未采）；Google（Gemini 不单独披露，Cloud 营业利润率作代理，待采）
             expect_from: [ANTHROPIC]
-          # TODO(ant-data-followups 4.2–4.4)：flagship_price_trend 与 OPENROUTER 证人约 2027-01-26 后接；
+          # TODO(ant-data-followups 4.2–4.4)：flagship_price_trend 与 OPENROUTER 证人约 2027 年 3 月初（满 3 个整月）后接；
           #   cost_per_capability 先核实 AA 有无合规的每任务成本出口（ant-data-followups 2.1 记为没有），没有就换来源；
           #   commitment_coverage 等承诺付款满 3 期。接入时同步改 l1_reading_ledger.reading_ledger 对应行。
           # 暂缺（2026-12-08）：以下三项数据已在采，历史不足，读数器在满足条件后再接——

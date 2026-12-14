@@ -32,7 +32,7 @@
 ## 6. 交易日志
 
 - [x] 6.1 交易日志记录信号依据（规则编号、监测投影标识、关键读数）。验证：测试"降档交易落库后包含规则编号与读数"。
-- [ ] 6.2 更新 `docs/ARCHITECTURE.md` 第 10 节（Chief—Risk—Boss—Trader 审批链，补充表态关口）与 `risk.yaml` 注释。验证：文档与实现一致，由用户确认。
+- [x] 6.2 更新 `docs/ARCHITECTURE.md` 第 10 节（Chief—Risk—Boss—Trader 审批链，补充表态关口）与 `risk.yaml` 注释。验证：文档与实现一致，由用户确认。
 
 ## 7. 集成核对
 

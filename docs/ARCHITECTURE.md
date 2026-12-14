@@ -733,14 +733,14 @@ projection ID、content hash、as-of 和新鲜度状态，以及这次决策读�
 5. 默认最多 3 轮自动修订；超过后进入 `manual_review`，不进入 Boss 或 Trader。
    **表态关口**（ant-decision-integration D1，`graph/chief.py::signal_gate`，检查在 `decision/signal_response.py`）
    在 `chief_decide` / `chief_revise` / `boss_revise` 与 `risk_gate` 之间：读本轮快照冻结的监测投影，复核点上成立的
-   每条退出规则都要在修订的 `signal_responses` 里有表态——同一修订里该标的的减仓或清仓订单（`propose`），或至少 15 字
-   的不执行理由（`decline`）；有监测的标的，其订单的 `invalidation` 须引用退出规则编号。缺了退回 Chief，不进风控，
+   每条退出规则都要在修订的 `signal_responses` 里有表态——同一修订里该标的的清仓订单（`propose`，`action=sell`、
+   `target_weight=0`；只减一部分不算执行退出，用户 2026-12-10 决定），或至少 15 字的不执行理由（`decline`）；有监测的标的，其订单的 `invalidation` 须引用退出规则编号。缺了退回 Chief，不进风控，
    退回次数与风控驳回一起计入修订上限。检查是确定性的，不改写提案；它不是风控规则，风控的输入边界不变。表态随修订的
    理由落库，No Action 时写进不行动理由。开关在 `decision_profiles.yaml` 的 `thesis_signal_gate.enabled`，关闭时
    只在修订理由里记下"本会退回"的内容。
 6. 交易日志（`journal_entries.thesis_basis_json`）为有监测的标的记下监测投影、与订单方向一致的成立规则及其依据
    （依据里有读数与变化量）和主理人的表态；监测配置的仓位档位（`config/thesis/<SYM>.yaml` 的 `tiers`）加载时不得
-   超过该标的所属层的静态上限，Chief 因监测信号的增减按档位一次只跨一档。
+   超过该标的所属层的静态上限，Chief 因减仓 / 升档信号的增减按档位一次只跨一档，退出信号不受档位约束。
 7. 行业层限额按**归层比例**计算：多数标的整只归一层（`instruments.<代码>.layer_key`）；按业务拆层的标的声明
    `layer_split`（2026-12-07 起 GOOG：L1 30%、L2 50%、L5 20%），持仓市值按比例计入各层。层静态上限见
    `risk.yaml` 的 `sector_layer_caps`（L1 15%），有效上限随行业配置结论只下调（超配 1.0、标配 0.6、低配 0.3）。

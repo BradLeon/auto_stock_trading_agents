@@ -173,6 +173,30 @@ def _openrouter_rankings():
     return OpenRouterRankingsAdapter()
 
 
+def _openrouter_pricing():
+    from ...sources.openrouter_pricing import OpenRouterPricingAdapter
+
+    return OpenRouterPricingAdapter()
+
+
+def _epoch_capabilities_index():
+    from ...sources.epoch_capabilities_index import EpochCapabilitiesIndexAdapter
+
+    return EpochCapabilitiesIndexAdapter()
+
+
+def _artificial_analysis_indices():
+    from ...sources.artificial_analysis_indices import ArtificialAnalysisIndicesAdapter
+
+    return ArtificialAnalysisIndicesAdapter()
+
+
+def _getdeploying_gpu_prices():
+    from ...sources.getdeploying_gpu_prices import GetDeployingGpuPriceAdapter
+
+    return GetDeployingGpuPriceAdapter()
+
+
 def _frontier_ai_capability():
     from ...sources.frontier_ai_capability import PublicBenchmarkAdapter
 
@@ -214,6 +238,14 @@ _RUNTIMES: dict[str, RuntimeSourceSpec] = {
     "openrouter_rankings": RuntimeSourceSpec(
         "openrouter_rankings", _openrouter_rankings,
         discovery_group="ai_commercialization"),
+    # Daily snapshot only, collected by its own schedule job: no release discovery.
+    "openrouter_pricing": RuntimeSourceSpec("openrouter_pricing", _openrouter_pricing),
+    "epoch_capabilities_index": RuntimeSourceSpec(
+        "epoch_capabilities_index", _epoch_capabilities_index),
+    "artificial_analysis_indices": RuntimeSourceSpec(
+        "artificial_analysis_indices", _artificial_analysis_indices),
+    "getdeploying_gpu_prices": RuntimeSourceSpec(
+        "getdeploying_gpu_prices", _getdeploying_gpu_prices),
     "frontier_ai_capability": RuntimeSourceSpec(
         "frontier_ai_capability", _frontier_ai_capability,
         discovery_group="frontier_ai_capability"),
@@ -228,6 +260,9 @@ _RUNTIMES: dict[str, RuntimeSourceSpec] = {
         discovery_group="frontier_ai_labs_revenue"),
     "tickertrends_frontier_labs_revenue": RuntimeSourceSpec(
         "tickertrends_frontier_labs_revenue", _tickertrends_frontier_labs_revenue),
+    "company_disclosure_metrics": RuntimeSourceSpec(
+        "company_disclosure_metrics", None, ingest_supported=False,
+        note="Read from stored filings and released by a person (ats data disclosure-*), not fetched."),
     "document_numeric_evidence": RuntimeSourceSpec(
         "document_numeric_evidence", None, ingest_supported=False,
         note="Evidence candidates enter through EvidenceWorkbench review, not remote fetch."),

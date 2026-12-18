@@ -25,6 +25,7 @@ class ChiefResult(BaseModel):
     decisions: list[TradeDecision] = Field(default_factory=list)
     reasoning: dict = Field(default_factory=dict)          # ChiefReasoning, as recorded
     option_actions: list[dict] = Field(default_factory=list)   # advice on held options; manual
+    signal_responses: list[dict] = Field(default_factory=list)  # answers to actionable thesis exit signals
     context_text: str = ""            # the exact context the Chief saw (for the audit report)
     outcome_note: str = ""            # why these proposals did NOT become orders, when they did not
     skipped_note: str = ""            # proposals left out of an otherwise sent batch (e.g. no usable overnight book)
@@ -60,6 +61,7 @@ def from_context(context_text: str, *, cycle_id: str, as_of: datetime,
     return ChiefResult(cycle_id=cycle_id, as_of=as_of, summary=out.summary,
                        decisions=decisions, reasoning=out.reasoning.model_dump(),
                        option_actions=[a.model_dump() for a in out.option_actions],
+                       signal_responses=[r.model_dump() for r in out.signal_responses],
                        context_text=context_text)
 
 
@@ -108,6 +110,24 @@ def revise_after_risk(context_text: str, *, prior_summary: str,
                 "风控不会替你改单。请重新给出完整的本轮决策：可以按边界缩量、换标的或放弃，"
                 "已通过的订单也可以重新考虑；在摘要里说明你如何回应每条违规。"
                 "硬约束不可突破，再次越界会被继续驳回，多轮后转人工复核。")
+    return from_context(context_text + addendum, cycle_id=cycle_id, as_of=as_of, use_llm=use_llm)
+
+
+def revise_after_signal_gate(context_text: str, *, prior_summary: str,
+                             prior_decisions: list[TradeDecision], missing: list[str],
+                             cycle_id: str, as_of: datetime, use_llm: bool = True) -> ChiefResult:
+    """The response gate sent the revision back: an actionable thesis exit signal was left unanswered (D1).
+
+    The gate never decides for the Chief; it names what is missing and the Chief answers it — a reduce/sell
+    order, or a written reason not to act — in a complete new round.
+    """
+    prior = _prior_lines(prior_decisions)
+    addendum = ("\n\n## 表态关口退回上一版\n"
+                f"上一版摘要：{prior_summary}\n上一版订单：\n{prior}\n\n"
+                "缺少的表态：\n" + "\n".join(f"- {m}" for m in missing) + "\n\n"
+                "持仓论点监测在复核点给出了可行动的退出信号。请重新给出完整的本轮决策，并在 signal_responses 里"
+                "逐条回应：要么在本轮清仓该标的（action=sell、target_weight=0，response=propose；退出不受档位约束），要么写明不执行的理由"
+                "（response=decline，reason 写出是哪条依据让你判断不该执行）。该标的的订单 invalidation 要引用退出规则编号。")
     return from_context(context_text + addendum, cycle_id=cycle_id, as_of=as_of, use_llm=use_llm)
 
 

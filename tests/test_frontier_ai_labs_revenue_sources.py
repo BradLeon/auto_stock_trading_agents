@@ -155,6 +155,26 @@ def test_chart_caption_values_are_never_read_numerically():
     assert "chart" in report["per_page"][0]["chart_reading_note"]
 
 
+HALF_YEAR_PAGE = ('<h2 id="revenue">Revenue</h2><p>The IPO prospectus reported $16.3B in recognized revenue in the '
+                  'first half of 2026, up from $1.2B a year earlier. Anthropic generated $4.6B in revenue in 2025.</p>')
+PART_YEAR_PAGE = ('<h2 id="revenue">Revenue</h2><p>Anthropic reported $16.8B in recognized revenue in 2026. '
+                  'Anthropic generated $4.6B in revenue in 2025.</p>')
+
+
+def test_a_half_year_figure_is_not_the_year():
+    candidates, _ = parse_sacra_page(HALF_YEAR_PAGE, page=ANTHROPIC_PAGE)
+    six_months = [item for item in candidates if item.value == 16_300_000_000.0]
+    assert six_months and all("half_year_figure_not_annual" in item.diagnostics for item in six_months)
+
+
+def test_realized_revenue_of_an_unfinished_year_is_never_stored(tmp_path):
+    for page in SACRA_PAGES:
+        (tmp_path / f"sacra_{page['slug']}_public_profile.html").write_text(PART_YEAR_PAGE, encoding="utf-8")
+    batch = SacraPublicCompanyProfilesAdapter(fixture_dir=tmp_path, clock=lambda: NOW).fetch(
+        FetchRequest(source_id="sacra_public_company_profiles", dataset_id="frontier_ai_labs_revenue"))
+    assert {record.period for record in batch.records} == {"2025"}
+
+
 def test_revenue_section_missing_is_a_parse_failure_not_silence():
     _, report = parse_sacra_page("<html><body><h2>Overview</h2></body></html>",
                                  page=OPENAI_PAGE)
@@ -549,3 +569,22 @@ def test_quarterly_figures_are_excluded_not_stored_as_the_year():
     quarterly = [c for c in candidates if c.value in (5.7e9, 6.7e9)]
     assert quarterly and all(not c.accepted for c in quarterly)
     assert all("quarterly_figure_not_annual" in c.diagnostics for c in quarterly)
+
+
+def test_the_reported_data_period_ignores_forecasts_and_part_years():
+    from types import SimpleNamespace
+
+    from ats.data.sources.frontier_ai_labs_revenue import (METRIC_FORWARD_PROJECTION, METRIC_TRAILING_REVENUE,
+                                                           latest_observed_period)
+
+    def row(period, start, end, metric="ai.frontier_lab.run_rate", basis="calendar_month", accepted=True):
+        return SimpleNamespace(period=period, period_start=start, period_end=end, metric_id=metric,
+                               period_basis=basis, accepted=accepted)
+
+    rows = [row("2030", "2030-01-01", "2030-12-31", METRIC_FORWARD_PROJECTION, "annual"),
+            row("2026", "2026-01-01", "2026-12-31", METRIC_TRAILING_REVENUE, "annual"),
+            row("2026-Q3", "2026-07-01", "2026-09-30", METRIC_TRAILING_REVENUE, "quarter"),
+            row("2026-10", "2026-10-01", "2026-10-31"),
+            row("2026-11", "2026-11-01", "2026-11-30", accepted=False)]
+    assert latest_observed_period(rows, "2026-12-04") == "2026-10"      # not "2026-Q3", which sorts higher as text
+    assert latest_observed_period([], "2026-12-04") == ""

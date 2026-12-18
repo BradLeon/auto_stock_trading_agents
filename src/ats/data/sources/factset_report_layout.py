@@ -5,7 +5,7 @@ estimate-state ambiguities remain visible for later admission/review.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+from dataclasses import replace, dataclass, asdict
 from datetime import date
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -172,12 +172,26 @@ def discovered_core_groups(report_date: date, charts, *, policy: dict | None = N
             # the release manifest. It no longer blocks the charts around it: the inventory check below still
             # requires every required group to be found in full from charts that did resolve.
             continue
+        if (chart.status == 'located' and len(chart.groups) == 1 and chart.period_basis == 'quarter_range'
+                and len(chart.periods) > 1):
+            # A history chart spanning many quarters (2026-11-20 report, page 4: "Earnings Growth (Y/Y): Q4 2022 -
+            # Q3 2026") is not one of the core charts. It used to make the whole month "ambiguous" and nothing was
+            # ingested (12-01). It is left out of the inventory; the required groups must still be found in full
+            # from the single-period charts below.
+            continue
         if (chart.status != 'located' or len(chart.groups) != 1
                 or len(chart.periods) != 1 or not chart.period_basis):
             raise ValueError('factset_core_chart_ambiguous')
         found.setdefault(chart.groups[0], set()).add(
             (chart.periods[0], chart.period_basis))
-    if {name: len(found.get(name, ())) for name in required} != required:
+    # Groups FactSet leaves out of some issues altogether: the 2026-11-20 report (the last of November) carries no net
+    # profit margin chart at all, and requiring it blocked the whole month (12-01). Absent entirely, the group is
+    # left out of this month's inventory and its consumers keep the earlier month; present but not found in full,
+    # it still blocks like any other group.
+    optional = {'net_profit_margin'}
+    counts = {name: len(found.get(name, ())) for name in required}
+    if any(counts[name] != count for name, count in required.items()
+           if not (name in optional and counts[name] == 0)):
         raise ValueError('factset_core_chart_inventory_changed')
     # The same inventory is declared once per scope. It comes from the located chart headings, not from extracted
     # cells, so declaring the eleven-sector scope adds no trust in the numbers: each scope's groups are still read,
@@ -186,7 +200,7 @@ def discovered_core_groups(report_date: date, charts, *, policy: dict | None = N
                           scope_version=policy['scope_policy']['version'],
                           entity_ids=tuple(policy['scope_policy']['scopes'][scope]['entities']))
             for scope in scopes
-            for name in required for period, basis in sorted(found[name])]
+            for name in required for period, basis in sorted(found.get(name, ()))]
 
 
 @dataclass(frozen=True)
@@ -395,4 +409,32 @@ def discover_charts(document, *, policy: dict | None = None, reader=ocr_words) -
                                         hashlib.sha256(image.data).hexdigest(), '', (0, 0, 0, 0),
                                         (), (), '', '', 'extraction_failed',
                                         (type(exc).__name__,), ()))
-    return tuple(result)
+    return tuple(_inherit_guidance_page_period(result, pages))
+
+
+def _inherit_guidance_page_period(charts: list, pages: dict) -> list:
+    """A guidance percentage chart titled "FY" on the quarterly guidance page takes that page's quarter.
+
+    FactSet titles the share chart on its "Q4 2026: Guidance" page "Percentage (%) of S&P 500 Cos. with FY Positive
+    & Negative Guidance" (2026-10-30, 2026-12-04); its bars are the quarter's (IT 39 positive / 12 negative = 76%).
+    It inherits the period only when the page heading names that quarter and exactly one located quarterly guidance
+    chart shares the page; the count/share consistency check downstream still has to pass.
+    """
+    out = []
+    for chart in charts:
+        if (chart.groups == ('eps_guidance',) and chart.status == 'pending_review'
+                and chart.reasons == ('target_period_unresolved',) and not chart.periods
+                and 'percentage' in chart.title.lower()):
+            siblings = [other for other in charts
+                        if other is not chart and other.page_number == chart.page_number
+                        and other.groups == ('eps_guidance',) and other.status == 'located'
+                        and other.period_basis == 'target_quarter' and len(other.periods) == 1]
+            if len(siblings) == 1:
+                period = siblings[0].periods[0]                       # e.g. 2026Q4
+                heading = f'Q{period[-1]} {period[:4]}'
+                if re.search(rf'\b{heading}\s*:\s*Guidance\b', pages.get(chart.page_number, ''), re.I):
+                    chart = replace(chart, periods=(period,), period_basis='target_quarter',
+                                    period_evidence=f'page_heading:{heading}: Guidance', status='located',
+                                    reasons=())
+        out.append(chart)
+    return out

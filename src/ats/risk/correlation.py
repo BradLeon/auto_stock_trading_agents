@@ -43,10 +43,19 @@ def corr_matrix(prices: dict[str, list[float]]) -> dict[tuple[str, str], float]:
     return out
 
 
+def correlated_symbols(prices: dict[str, list[float]]) -> set[str]:
+    """Symbols with at least one computable correlation (enough overlapping history with another)."""
+    return {s for pair in corr_matrix(prices) for s in pair}
+
+
 def clusters(weights: dict[str, float], prices: dict[str, list[float]],
-             threshold: float = 0.7) -> list[dict]:
+             threshold: float = 0.7, proxies: dict[str, list[str]] | None = None) -> list[dict]:
     """Union-find on corr>threshold; return clusters sorted by total weight desc.
-    Each: {members, weight, avg_corr}. Singletons included (so every holding maps)."""
+    Each: {members, weight, avg_corr}. Singletons included (so every holding maps).
+
+    `proxies` {symbol: [stand-ins]}: a symbol with no computable correlation yet joins the cluster of the
+    first stand-in that is held (ant-decision-integration D5). Once its own correlations exist it is
+    clustered by them alone."""
     cm = corr_matrix(prices)
     syms = list(weights)
     parent = {s: s for s in syms}
@@ -60,6 +69,12 @@ def clusters(weights: dict[str, float], prices: dict[str, list[float]],
     for (s1, s2), c in cm.items():
         if s1 in parent and s2 in parent and c >= threshold:
             parent[find(s1)] = find(s2)
+    correlated = {s for pair in cm for s in pair}
+    for s, stand_ins in (proxies or {}).items():
+        if s in parent and s not in correlated:
+            target = next((t for t in stand_ins if t in parent and t != s), None)
+            if target:
+                parent[find(s)] = find(target)
 
     groups: dict[str, list[str]] = {}
     for s in syms:

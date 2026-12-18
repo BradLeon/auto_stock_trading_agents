@@ -623,6 +623,7 @@ TASK_CONSUMERS = {
     "fundamental-event": "fundamental", "fundamental-material": "fundamental",
     "layer-review": "layer", "sector-review": "sector",
     "macro-review": "macro", "technical-review": "technical",
+    "thesis-monitor": "fundamental",       # ant-thesis-monitor
 }
 # Technical reads runtime prices, which the refresh controller does not collect: it is checked before its
 # task only.

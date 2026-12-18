@@ -113,7 +113,7 @@ Observer SHALL 输出机器 packet、compact Agent context、Markdown、图表�
 - **AND** 任一差异 SHALL 作为可复现性失败报告
 
 ### Requirement: 通过验收后直接进入 platform 且故障隔离
-数据源与 raw capability Observer SHALL 在真实源采集、解析、质量、查询、A/B 计算、报告、图表、lineage、离线重放和既有 L1 回归全部通过后直接发布为 `platform` 并进入正式报告，不保留额外 shadow promotion。其不可用、覆盖不足或版本冲突 SHALL 只降级 raw-capability 子结论，不得破坏生产化、商业化或其他 sector/layer Observer，也不得进入 Chain、评分、组合、风控或交易路径。
+数据源与 raw capability Observer SHALL 在真实源采集、解析、质量、查询、A/B 计算、报告、图表、lineage、离线重放和既有 L1 回归全部通过后直接发布为 `platform` 并进入正式报告，不保留额外 shadow promotion。其不可用、覆盖不足或版本冲突 SHALL 只降级 raw-capability 子结论，不得破坏生产化、商业化或其他 sector/layer Observer，也不得直接注入 PEAD、Chief、评分、组合、风控或交易路径。其读数 MAY 经证据来源声明（`config/data/sources.yaml`）作为带说话人、维度与方向的证据进入 L1 命题判读；历史不足或不可用 SHALL NOT 产出证据，也不得当作持平。
 
 #### Scenario: Raw capability 来源全部不可用
 - **WHEN** 当次运行无法获得任何通过新鲜度门的数据且无可发布历史快照

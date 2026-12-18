@@ -293,6 +293,7 @@ flowchart LR
         FUND["基本面分析师<br/>PEAD"]
         MACRO["宏观分析师"]
         TECH["技术面分析师"]
+        THESIS["持仓论点监测<br/>预先写好的退出 / 减仓 / 加仓规则<br/>（确定性引擎 + 模型解释）"]
     end
 
     subgraph MEMORY["隔离的 Workflow Memory / Task Projections"]
@@ -302,6 +303,7 @@ flowchart LR
         FUND_OUT["财报前预期基线<br/>财报后 Surprise Scorecard、指引与建议"]
         MACRO_OUT["宏观 Regime、影响路径与风险情景"]
         TECH_OUT["量价读数与建议敞口"]
+        THESIS_OUT["ThesisMonitor<br/>指标判定、规则结果、复核点与加仓禁止窗口"]
     end
 
     subgraph DECISION["决策、审批与执行"]
@@ -337,6 +339,12 @@ flowchart LR
 
     MARKET_DATA --> TECH
     TECH --> TECH_OUT
+
+    COMPANY_DATA -->|公司披露指标| THESIS
+    HIER_DATA -->|OpenRouter 份额与标价、评测与发布登记、Ramp、GPU 租价| THESIS
+    RISK_RULES -->|解禁窗口| THESIS
+    THESIS --> THESIS_OUT
+    THESIS_OUT -.->|报告、看板、状态变化推送飞书<br/>暂不进 Chief（ant-decision-integration）| BOSS
 
     LAYER_OUT --> CHIEF
     INTEL_OUT --> CHIEF
@@ -532,6 +540,7 @@ TaskProjection
 | Fundamental Analyst | 公司研究包、产业链事实、`InformationBrief`（含事件成分） | `FundamentalExpectationUpdate` / `FundamentalEventReview` / `FundamentalMaterialReview` / `FundamentalRiskRegister` | 不读取 Sector 或 Macro 观点，不执行最终风控；重大事件评审不评估整层共同部分 |
 | Macro Analyst | 宏观数据包、政策和地缘文档 | `MacroReview` | 不读取其他分析师观点 |
 | Technical Analyst | 实时市场包和量价派生指标 | `TechnicalReview` | 不读取其他分析师观点 |
+| Thesis Monitor（任务 `thesis-monitor`） | `config/thesis/<SYM>.yaml` 的问题、指标与 E/R/A 规则；公司披露指标、OpenRouter 份额与标价、评测与发布登记、Ramp、GPU 租价、风控登记的解禁窗口；只读自己的上一期 | `ThesisMonitor` | 不读取其他分析师观点；不含目标权重、数量或订单；模型解释不能改变代码判定 |
 | Chief | 全部被要求的分析投影、组合、历史和绩效 | `ChiefDecisionRevision` | 不能越过 Risk 或 Boss 到 Trader |
 | Risk Officer | 交易提案、组合快照、市场快照、规则包 | `DecisionRiskReview` | 不读取分析师观点，不静默改单 |
 | Trader | 已通过 Risk 和 Boss 的 approval token | `ExecutionResult` | 不接受未审批的决策或任意文本指令 |
@@ -548,6 +557,7 @@ TaskProjection
 - `FundamentalRiskRegister`：按标的维护的公司特有风险项（关键人、治理、客户集中度、监管个案等）及其证伪条件，全年有效，建财报基线时刷新。
 - `MacroReview`：regime、影响传导、情景、时间范围和主要风险。
 - `TechnicalReview`：量价读数、趋势状态、失效条件和建议敞口。
+- `ThesisMonitor`：一只持仓按预先写好的论点规则检查一次的结果——每个指标的读数、判定（恶化 / 正常 / 历史不足 / 未覆盖 / 由模型判读）与依据，E/R/A 每条规则是否成立，信号优先级说明，是否复核点（财报入库或竞品 / 自家旗舰发布满 8 周后的首次运行），是否处于加仓禁止窗口（首份季报前、风控登记的解禁窗口），以及单独一栏的模型解释（ant-thesis-monitor）。
 - `ChiefDecisionRevision`：完整交易提案或 No Action、研究投影引用、决策理由和可验证假设。
 - `DecisionRiskReview`：硬规则结果、交易前后指标、违规项、允许边界和 counterproposal。
 
@@ -657,6 +667,12 @@ Information Analyst 处理的是多类信息资产，因此公开角色名不使
 3. 更新市场隐含预期、主要叙事、关键 KPI 和可证伪条件。
 4. 产生 `FundamentalExpectationUpdate`，不产生可执行订单。
 
+**新上市公司的“未覆盖”。** `config/entities.yaml` 里声明了 `listed_since` 的公司，在自己的财报底稿出现实际值、
+且有带财季的预期基线之前，例行模式发布带原因的缺口投影（`coverage` 字段：`no_earnings_history` 或
+`no_baseline`，附已发布的下次财报日期），不请求模型，也不算任务失败。决策周期把它按未覆盖处理：只能持有或减仓，
+并计入最多 4 个基本面未覆盖标的的名额；这种投影不复用，每次运行重新判断。两个条件满足后自动走正常路径，不用改配置。
+当前声明了它的是 ANT，进入可交易名单后生效。
+
 ### 9.3 Fundamental 事件模式
 
 事件模式以财报或明确公司事件为触发器：
@@ -702,6 +718,12 @@ projection ID、content hash、as-of 和新鲜度状态，以及这次决策读�
 重大事件评审、层次分析的风险命题 / 论点外冲击 / 补认领、以及行业配置中引用这些命题或冲击编号的 `downgrade_reasons`
 归在一个「事件簇」标题下，并标明各自认领的成分编号。Chief skill 写明：同一事件簇的多份评估是一件事的不同部分，不得重复计算。
 
+**可选类别：持仓论点监测（ant-decision-integration）。** 同一处登记 `thesis_monitor: thesis_monitor`。快照构建时，
+对 `config/thesis/` 下每个有监测配置的标的取最新一份监测投影：已发布、不晚于本轮截止时间、距今不超过 8 天（覆盖两次
+周六运行的间隔），才冻结进 `optional_items`；过期的写进 `optional_excluded`，不计缺口、不阻断周期。Chief 上下文的
+「持仓论点监测（可选类别）」块（`assemble.thesis_block`）只列规则结果、复核点、加仓禁止、信号优先级、恶化指标的读数
+与仓位档位；模型解释只作附注。复核点上成立的退出规则在块末列为"必须表态"。
+
 ### 10.2 Revision 和风控
 
 1. `decision_revision` 内容不可变，新版本必须引用 `parent_revision` 和修订原因。
@@ -709,6 +731,20 @@ projection ID、content hash、as-of 和新鲜度状态，以及这次决策读�
 3. 确定性风险引擎负责 pass/fail 和交易前后指标；Risk Agent 只负责解释、聚合冲突和生成结构化边界。
 4. Risk 提出的数量裁剪或替代方案是 counterproposal，由 Chief 接受后生成新 revision。
 5. 默认最多 3 轮自动修订；超过后进入 `manual_review`，不进入 Boss 或 Trader。
+   **表态关口**（ant-decision-integration D1，`graph/chief.py::signal_gate`，检查在 `decision/signal_response.py`）
+   在 `chief_decide` / `chief_revise` / `boss_revise` 与 `risk_gate` 之间：读本轮快照冻结的监测投影，复核点上成立的
+   每条退出规则都要在修订的 `signal_responses` 里有表态——同一修订里该标的的清仓订单（`propose`，`action=sell`、
+   `target_weight=0`；只减一部分不算执行退出，用户 2026-12-10 决定），或至少 15 字的不执行理由（`decline`）；有监测的标的，其订单的 `invalidation` 须引用退出规则编号。缺了退回 Chief，不进风控，
+   退回次数与风控驳回一起计入修订上限。检查是确定性的，不改写提案；它不是风控规则，风控的输入边界不变。表态随修订的
+   理由落库，No Action 时写进不行动理由。开关在 `decision_profiles.yaml` 的 `thesis_signal_gate.enabled`，关闭时
+   只在修订理由里记下"本会退回"的内容。
+6. 交易日志（`journal_entries.thesis_basis_json`）为有监测的标的记下监测投影、与订单方向一致的成立规则及其依据
+   （依据里有读数与变化量）和主理人的表态；监测配置的仓位档位（`config/thesis/<SYM>.yaml` 的 `tiers`）加载时不得
+   超过该标的所属层的静态上限，Chief 因减仓 / 升档信号的增减按档位一次只跨一档，退出信号不受档位约束。
+7. 行业层限额按**归层比例**计算：多数标的整只归一层（`instruments.<代码>.layer_key`）；按业务拆层的标的声明
+   `layer_split`（2026-12-07 起 GOOG：L1 30%、L2 50%、L5 20%），持仓市值按比例计入各层。层静态上限见
+   `risk.yaml` 的 `sector_layer_caps`（L1 15%），有效上限随行业配置结论只下调（超配 1.0、标配 0.6、低配 0.3）。
+   行业配置的名称列表按同一比例在各层列出多层成员，不推出持仓上限。
 
 ### 10.3 Boss 审批
 
@@ -848,6 +884,7 @@ Critic 可用于低频复盘叙事，但它的输出是附加分析，不是 ord
 - FOMC 会议、决议和发布会。
 - CPI、PCE、NFP、GDP 等核心宏观发布。
 - 人工创建的公司、行业或系统事件。
+- 指数纳入（`index_inclusion`：宣布日、指数基金调仓日、生效日），人工登记，只在主理人上下文与风控日报中显示，不拦单。
 
 `config/events.yaml` 是人工覆盖和自定义事件层，不是可自动发现事件的主数据源。
 

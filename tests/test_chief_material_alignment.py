@@ -94,7 +94,8 @@ def test_no_components_no_alignment_block():
 
 
 def test_the_profile_declares_the_optional_category():
-    assert asm.optional_categories() == {"fundamental_material": "fundamental_material_review"}
+    assert asm.optional_categories() == {"fundamental_material": "fundamental_material_review",
+                                         "thesis_monitor": "thesis_monitor"}
 
 
 def test_a_downgrade_lands_only_under_the_cluster_it_rests_on():

@@ -10,6 +10,20 @@ from __future__ import annotations
 
 import re
 
+# A company named in passing in many other issuers' stories (Anthropic) can declare `association_scope: headline`
+# in the registry: only these fields then associate an article with it.
+HEADLINE_FIELDS = frozenset({"title", "subtitle", "lede"})
+
+
+def field_in_association_scope(symbol: str, field: str) -> bool:
+    """Whether a mention in `field` may associate an article with this issuer."""
+    from ..config import entity_meta
+
+    scope = str(entity_meta(symbol).get("association_scope") or "full")
+    if scope not in {"full", "headline"}:
+        raise ValueError(f"unknown association_scope {scope!r} for {symbol}")
+    return scope == "full" or field in HEADLINE_FIELDS
+
 
 def entity_aliases(symbol: str) -> list[str]:
     """Return strong, registered aliases for an issuer, longest first."""
@@ -35,8 +49,12 @@ def entity_mentions(text: str, symbol: str) -> list[dict]:
     Short symbols need a stock marker or nearby financial context. Query contracts
     and product names are deliberately not evidence of an issuer mention.
     """
+    from ..config import canonical_entity, entity_meta
+
     mentions = []
     canonical = symbol.upper()
+    # A code that is also an ordinary word (ANT) needs the same stock context a one/two-letter code does.
+    ambiguous = bool(entity_meta(canonical_entity(symbol)).get("code_ambiguous"))
     for alias in entity_aliases(symbol):
         ticker = alias.upper() == canonical
         flags = 0 if ticker else re.IGNORECASE
@@ -45,7 +63,7 @@ def entity_mentions(text: str, symbol: str) -> list[dict]:
             if canonical == "ORCL" and alias.casefold() == "oracle" and re.match(
                     r"\s+of\s+(?:omaha|delphi)\b", text[match.end():], re.I):
                 continue
-            if ticker and len(canonical) <= 2:
+            if ticker and (len(canonical) <= 2 or ambiguous):
                 before = text[max(0, match.start()-24):match.start()]
                 around = text[max(0, match.start()-48):match.end()+48]
                 if not (before.endswith("$") or re.search(
@@ -73,4 +91,5 @@ def normalised_title(title: str) -> str:
     return re.sub(r"\s+", " ", value).strip().lower()
 
 
-__all__ = ["entity_aliases", "entity_mentions", "normalised_title", "title_mentions_entity"]
+__all__ = ["HEADLINE_FIELDS", "entity_aliases", "entity_mentions", "field_in_association_scope",
+           "normalised_title", "title_mentions_entity"]

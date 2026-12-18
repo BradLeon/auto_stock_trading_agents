@@ -10,7 +10,9 @@ from ats.agent.task_projection import ProjectionScope, build_envelope
 from ats.memory.store import TradingMemory
 from ats.schemas.sector import (LayerVerdict, SectorConfig, SectorLayer)
 
-NOW = datetime(2026, 9, 23, tzinfo=timezone.utc)
+# Relative to the real clock: `_run_layered` reuses a layer projection only while it is valid NOW, so a fixed date
+# (it was 2026-09-23) turns every projection here into an expired one a week later.
+NOW = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
 
 
 def _layer(key="L6_memory", label="L6 存储", tickers=({"symbol": "MU"}, {"symbol": "SKHY"})):
@@ -147,7 +149,7 @@ def test_missing_projection_degrades_to_flat_with_gap_note(monkeypatch):
 def test_expired_projection_treated_as_missing(monkeypatch):
     store = _store()
     stale = _layer_projection(store, "L6_memory", "expanding",
-                              when=datetime(2026, 8, 1, tzinfo=timezone.utc))
+                              when=NOW - timedelta(days=30))
     # valid_until 已过 → reusable 判定失败
     assert stale.is_expired(at=NOW)
     review, _ = _run_layered(store, _cfg(), monkeypatch)

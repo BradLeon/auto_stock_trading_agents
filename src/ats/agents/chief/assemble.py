@@ -71,11 +71,44 @@ def build(*, projection_manifest=None, query_plan=None, account=None,
         raise ReadUnavailable("required Chief projections unavailable: " + gap_report(snapshot, detail))
     ctx.blocks["研究快照（六类投影）"] = projection_context_block(detail, focus=fundamental_focus,
                                                                  at=ctx.as_of)
-    if snapshot.optional_detail or snapshot.optional_excluded:
-        ctx.blocks["重大事件评审（可选类别）"] = material_block(snapshot)
-    ctx.blocks["事件簇对齐"] = event_alignment_block(store, detail, snapshot.optional_detail)
+    ctx.blocks["层级调仓提示（只提示）"] = rebalance_block(store, detail, ctx.as_of)
+    if material := material_block(snapshot):
+        ctx.blocks["重大事件评审（可选类别）"] = material
+    if thesis := thesis_block(snapshot, at=ctx.as_of):
+        ctx.blocks["持仓论点监测（可选类别）"] = thesis
+    ctx.blocks["事件簇对齐"] = event_alignment_block(
+        store, detail, [d for d in snapshot.optional_detail if d.get("role") == MATERIAL_ROLE])
+    if calendar := calendar_notice_block(read.cutoff if read else ctx.as_of):
+        ctx.blocks["日历事件（只显示）"] = calendar
     ctx.blocks["战绩反馈"] = _track_record_block(store, history)
     return ctx
+
+
+def rebalance_block(store, detail: list[dict], now) -> str:
+    """D7: the latest fresh sector allocation's layer ranks joined with this cycle's risk review (live book)."""
+    from .rebalance import layer_hints
+
+    fresh = [d for d in detail if d.get("role") == "sector_allocation" and d.get("status") == "fresh"]
+    allocation = (max(fresh, key=lambda d: d["as_of"]).get("payload") or None) if fresh else None
+    try:
+        review = store.latest_risk_review()
+    except Exception as exc:  # noqa: BLE001 - stated, never fatal to the cycle
+        return f"（风控审查不可读：{str(exc)[:120]}；不给层级调仓提示）"
+    return layer_hints(allocation, review, now=now)
+
+
+def calendar_notice_block(as_of, product=None) -> str:
+    """Index inclusions due within 14 days, from the published calendar (l1-model-layer-coverage 1.2).
+
+    Shown so the Chief knows of passive-fund flows around a holding; no rule reads them. Empty when none.
+    """
+    from ...data.products.calendar import ScheduleCalendarProduct, index_inclusion_lines
+
+    try:
+        notices = (product or ScheduleCalendarProduct()).index_inclusion_notices(as_of=as_of)
+    except Exception as exc:  # noqa: BLE001 - a calendar read failure is stated, never fatal to the cycle
+        return f"(日历不可读，指数纳入等事件未列出：{str(exc)[:120]})"
+    return "\n".join(f"- {line}" for line in index_inclusion_lines(notices))
 
 
 def _canonical(value) -> str:
@@ -291,9 +324,31 @@ def _latest_row(store, *, role: str, scope, projection_id: str = "",
                            require_usable=False)
 
 
+def _latest_row_for_config(store, *, role: str, scope, required: set[str]) -> dict | None:
+    """The newest published projection built from the configuration the plan freezes, else the newest one.
+
+    "Newest" alone is not enough: on 11-25 a Layer review ran while `config/sectors/ai_hardware.yaml` carried an
+    uncommitted edit, the 11-27 Sector review rejected it as `input_refs_changed` and reused the older one, and the
+    Chief picked the newer by time and aborted at the lineage check (chief-daily 11-27). When nothing matches, the
+    newest row is returned unchanged so `decision_requirements.validate` still refuses it.
+    """
+    latest = _latest_row(store, role=role, scope=scope)
+    if not required or latest is None or required <= set(_envelope_from_row(latest, scope).input_refs):
+        return latest
+    for row in store.task_projection_envelopes(agent_role=role, scope_kind=scope.kind, scope_id=scope.id,
+                                               status="published", limit=50):
+        envelope = _envelope_from_row(row, scope)
+        if required <= set(envelope.input_refs):
+            log.warning("%s %s: newest projection %s was built from other config; reading %s (as of %s)",
+                        role, scope.key, latest["projection_id"][:12], envelope.projection_id[:12], envelope.as_of)
+            return _latest_row(store, role=role, scope=scope, projection_id=envelope.projection_id,
+                               content_hash=envelope.content_hash)
+    return latest
+
+
 def scan_projection_scopes(store, *, at=None,
                            projection_manifest: list[dict] | None = None,
-                           query_plan=None) -> list[dict]:
+                           query_plan=None, config_refs: dict | None = None) -> list[dict]:
     """Per (task, scope) projection state — the fine-grained gap detail.
 
     `status` speaks the snapshot vocabulary: `fresh` (usable), `missing`,
@@ -301,7 +356,8 @@ def scan_projection_scopes(store, *, at=None,
     straight from Phase A's `reuse_decision` so the report never forks terms.
     """
     from ...agent.task_projection import reuse_decision
-    from ...workflow.decision_requirements import routine_producer_refs, validate_routine_value_contract
+    from ...workflow.decision_requirements import (is_coverage_gap, routine_producer_refs,
+                                                   validate_routine_value_contract)
     from ...workflow.read_scope import ReadUnavailable
 
     manifest = None
@@ -314,8 +370,9 @@ def scan_projection_scopes(store, *, at=None,
         for scope in plan["scopes"]:
             references = (manifest.get((plan["role"], scope.kind, scope.id), [])
                           if manifest is not None else [None])
+            required = (config_refs or {}).get((plan["role"], scope.kind, scope.id), set())
             if manifest is None and plan["role"] == "fundamental_expectation_update":
-                latest = _latest_row(store, role=plan["role"], scope=scope)
+                latest = _latest_row_for_config(store, role=plan["role"], scope=scope, required=required)
                 if latest and latest.get("agent_run_id"):
                     refs = routine_producer_refs(store, latest, scope)
                     valid = bool(refs)
@@ -327,13 +384,17 @@ def scan_projection_scopes(store, *, at=None,
                         continue
                     references = [{"projection_id": ref, "producer_attempt": latest["agent_run_id"],
                                    "producer_run": latest["workflow_run_id"]} for ref in refs]
+            first_of_scope = len(detail)
             for selected in references or [None]:
                 projection_id = str(selected.get("projection_id", "")) if selected else ""
-                row = (_latest_row(store, role=plan["role"], scope=scope,
-                                   projection_id=projection_id,
-                                   content_hash=str(selected.get("content_hash", "")
-                                                    if selected else ""))
-                       if manifest is None or selected else None)
+                if manifest is None and not projection_id:
+                    row = _latest_row_for_config(store, role=plan["role"], scope=scope, required=required)
+                else:
+                    row = (_latest_row(store, role=plan["role"], scope=scope,
+                                       projection_id=projection_id,
+                                       content_hash=str(selected.get("content_hash", "")
+                                                        if selected else ""))
+                           if manifest is None or selected else None)
                 if row is None:
                     detail.append({"task_id": task_id, "role": plan["role"],
                                    "scope": scope.key, "status": "missing",
@@ -359,6 +420,8 @@ def scan_projection_scopes(store, *, at=None,
                         "reason": "Routine member differs from complete terminal producer"})
                     continue
                 reusable, reason = reuse_decision(envelope, scope=scope, at=at)
+                if is_coverage_gap(envelope.payload):
+                    reusable, reason = False, "uncovered"
                 detail.append({"task_id": task_id, "role": plan["role"],
                                "scope": scope.key,
                                "status": "fresh" if reusable else reason,
@@ -366,6 +429,11 @@ def scan_projection_scopes(store, *, at=None,
                                "as_of": envelope.as_of, "reason": reason,
                                "content_hash": envelope.content_hash,
                                "payload": envelope.payload})
+            # One run can publish a baseline and still state the company uncovered (a baseline built before its first
+            # report): the stated gap governs every member of that scope.
+            if any(row["status"] == "uncovered" for row in detail[first_of_scope:]):
+                for row in detail[first_of_scope:]:
+                    row.update(status="uncovered", reason="uncovered")
     return detail
 
 
@@ -433,7 +501,7 @@ def _align_briefs_to_fundamental(store, detail: list[dict], *, at=None) -> list[
 
 def build_chief_snapshot(store, *, at=None,
                          projection_manifest: list[dict] | None = None,
-                         query_plan=None) -> tuple[Any, list[dict]]:
+                         query_plan=None, config_refs: dict | None = None) -> tuple[Any, list[dict]]:
     """The chief's research snapshot (7.1) plus its per-scope detail.
 
     Multi-scope categories are satisfied only when every scope is fresh; the
@@ -451,8 +519,8 @@ def build_chief_snapshot(store, *, at=None,
         return ProjectionScope(kind=kind, id=ident)
 
     plan = query_plan if query_plan is not None else projection_query_plan()
-    detail = scan_projection_scopes(store, at=at,
-                                    projection_manifest=projection_manifest, query_plan=plan)
+    detail = scan_projection_scopes(store, at=at, projection_manifest=projection_manifest, query_plan=plan,
+                                    config_refs=config_refs)
     if projection_manifest is None:
         detail = _align_briefs_to_fundamental(store, detail, at=at)
     envelopes: dict[str, Any] = {}
@@ -549,10 +617,133 @@ def build_chief_snapshot(store, *, at=None,
             for d in included]
         snapshot.optional_excluded = excluded
         snapshot.optional_detail = included
+    if "thesis_monitor" in optional_categories():
+        included, excluded = thesis_reviews(store, at=at, symbols=thesis_symbols())
+        snapshot.optional_items += [SnapshotItem(
+            task_id=THESIS_ROLE, agent_role=THESIS_ROLE, category="thesis_monitor",
+            projection_id=d["projection_id"], content_hash=d["content_hash"], as_of=d["as_of"],
+            reusable=True, reason="reusable", scope_kind="entity", scope_id=d["scope"].partition(":")[2])
+            for d in included]
+        snapshot.optional_excluded += excluded
+        snapshot.optional_detail += included
     return snapshot, detail
 
 
 MATERIAL_ROLE = "fundamental_material_review"
+THESIS_ROLE = "thesis_monitor"
+# ant-decision-integration D6: a monitor run stays readable for 8 days — it covers the gap between two Saturday runs
+THESIS_VALID_SECONDS = 8 * 86_400
+
+
+def thesis_symbols() -> list[str]:
+    """Symbols with a holding-thesis monitor config (config/thesis/<SYM>.yaml)."""
+    from ...config import REPO_ROOT
+
+    return sorted(p.stem.upper() for p in (REPO_ROOT / "config" / "thesis").glob("*.yaml"))
+
+
+def thesis_reviews(store, *, at=None, symbols=()) -> tuple[list[dict], list[dict]]:
+    """Valid holding-thesis monitor runs for the snapshot, and the ones left out with the reason.
+
+    Valid = published, reusable at `at`, not newer than `at`, and at most 8 days old. An expired one is named in the
+    detail and never blocks the cycle (spec decision/research-snapshot).
+    """
+    from datetime import datetime, timezone
+
+    from ...agent.task_projection import ProjectionScope, reuse_decision
+    from ...workflow.read_scope import ReadUnavailable
+
+    stamp = at or datetime.now(timezone.utc)
+    included, excluded = [], []
+    for symbol in symbols:
+        scope = ProjectionScope(kind="entity", id=symbol)
+        try:
+            row = _latest_row(store, role=THESIS_ROLE, scope=scope)
+        except (ReadUnavailable, PermissionError) as exc:
+            excluded.append({"category": "thesis_monitor", "scope": scope.key, "projection_id": "",
+                             "reason": f"unreadable: {exc}"})
+            continue
+        if row is None:
+            continue
+        envelope = _envelope_from_row(row, scope)
+        ok, reason = reuse_decision(envelope, scope=scope, at=stamp)
+        age = (stamp - datetime.fromisoformat(envelope.as_of)).total_seconds()
+        if not ok or age < 0 or age > THESIS_VALID_SECONDS:
+            excluded.append({"category": "thesis_monitor", "scope": scope.key, "projection_id": envelope.projection_id,
+                             "reason": reason if not ok else "过期（超过 8 天）" if age > 0 else "晚于本轮截止时间"})
+            continue
+        included.append({"task_id": THESIS_ROLE, "role": THESIS_ROLE, "scope": scope.key,
+                         "status": "fresh", "projection_id": envelope.projection_id,
+                         "content_hash": envelope.content_hash, "as_of": envelope.as_of,
+                         "payload": envelope.payload})
+    return included, excluded
+
+
+def actionable_exits(optional_detail: list[dict]) -> dict[str, list[str]]:
+    """symbol -> exit rule ids that hold at a review point (the only exit signals the Chief must answer)."""
+    out: dict[str, list[str]] = {}
+    for d in optional_detail:
+        p = d.get("payload") or {}
+        if d.get("role") != THESIS_ROLE or not (p.get("review_point") and p.get("exit_signal")):
+            continue
+        ids = [r["id"] for r in p.get("rules") or [] if r.get("kind") == "exit" and r.get("outcome") == "成立"]
+        if ids:
+            out[str(p.get("entity") or d["scope"].partition(":")[2]).upper()] = ids
+    return out
+
+
+def _tiers_line(symbol: str) -> str:
+    """The symbol's position tiers (config/thesis/<SYM>.yaml `tiers`), or "" when none are declared."""
+    from ...config import load_thesis_config
+
+    try:
+        tiers = load_thesis_config(symbol).tiers
+    except Exception as exc:  # noqa: BLE001 - a broken config is stated, never fatal to the cycle
+        return f"- 仓位档位：配置不可读（{str(exc)[:120]}）"
+    if tiers is None:
+        return ""
+    return (f"- 仓位档位：观察仓 {tiers.observe:.1%} · 标准仓 {tiers.standard:.1%} · 目标仓 {tiers.target:.1%}"
+            "（因监测信号增减时以档位为 target_weight，一次只跨一档）")
+
+
+def thesis_block(snapshot, *, at=None) -> str:
+    """D6: rule outcomes, review point, no-add window and a reading summary; the model's notes only as an aside."""
+    lines: list[str] = []
+    for d in snapshot.optional_detail:
+        if d.get("role") != THESIS_ROLE:
+            continue
+        p = d.get("payload") or {}
+        lines.append(f"### {p.get('entity')} · {p.get('run_date')} · 结论：{p.get('conclusion')}"
+                     f"{_age(d.get('as_of'), at)}（{d['projection_id']}）")
+        lines.append(f"- 复核点：{'是（' + '；'.join(p.get('review_reasons') or []) + '）' if p.get('review_point') else '否（信号只记录，不可行动）'}")
+        lines.append(f"- 加仓禁止：{'是（' + '；'.join(p.get('no_add_reasons') or []) + '）' if p.get('no_add') else '否'}")
+        lines.append(f"- 信号：退出 {'有' if p.get('exit_signal') else '无'} · 减仓 {p.get('reduce_signal')}"
+                     f"{'（' + '、'.join(p.get('reduce_questions') or []) + '）' if p.get('reduce_questions') else ''}"
+                     f" · 加仓条件 {'全部满足' if p.get('add_signal') else '未全部满足'}")
+        if p.get("priority_note"):
+            lines.append(f"- 信号优先级：{p['priority_note']}")
+        lines.append("- 规则结果：" + "；".join(f"{r['id']}（{r.get('label') or r['kind']}）{r['outcome']}"
+                                              for r in p.get("rules") or []))
+        for r in p.get("rules") or []:
+            if r.get("outcome") in ("成立", "满足") and r.get("basis"):
+                lines.append(f"  - {r['id']} 依据：{str(r['basis'])[:400]}")
+        bad = [i for i in p.get("indicators") or [] if i.get("verdict") == "恶化"]
+        if bad:
+            lines.append("- 恶化的指标：" + "；".join(f"{i['key']}：{str(i.get('basis') or '')[:200]}" for i in bad))
+        if tiers := _tiers_line(str(p.get("entity") or "")):
+            lines.append(tiers)
+        narration = p.get("narration") or {}
+        if narration.get("summary"):
+            lines.append(f"- （附注，模型解释，不改变上面的判定）{narration['summary']}")
+    exits = actionable_exits(snapshot.optional_detail)
+    if exits:
+        lines.append("")
+        lines.append("**必须表态**：" + "；".join(f"{s} 的 {'、'.join(ids)}" for s, ids in exits.items())
+                     + "。在 signal_responses 里逐条给出清仓提案（action=sell、target_weight=0，退出不受档位约束）"
+                     "或不执行的理由，缺了修订会被退回。")
+    lines += [f"- 未纳入 {x['scope']} {x.get('projection_id') or ''}：{x['reason']}"
+              for x in snapshot.optional_excluded if x.get("category") == "thesis_monitor"]
+    return "\n".join(lines)
 
 
 def optional_categories(profile_id: str = "ai_hardware") -> dict[str, str]:
@@ -743,6 +934,20 @@ def projection_context_block(detail: list[dict], focus: dict | None = None,
             if payload.get("layers"):
                 head += (f" · {len(payload['layers'])} 层 / {len(payload.get('names', []))} 个标的"
                          + ("" if payload.get("rotation_available") in (None, True) else " · 轮动合成不可用"))
+            calls, no_call, by_evidence = [], [], []
+            for n in payload.get("names") or []:
+                if n.get("basis") == "证据读数":
+                    by_evidence.append(f"{n['layer']} {n['symbol']} 第{n.get('rank')}/{n.get('ranked')}")
+                if n.get("basis") == "非量化":
+                    calls.append(f"{n['layer']} {n['symbol']} {n.get('view') or '—'}")
+                elif n.get("basis") == "无判断":
+                    no_call.append(f"{n['layer']} {n['symbol']}")
+            if by_evidence:  # L1 (12-08): ranked by the cross-section claim readings, not financials
+                head += f"\n    层内排名依据截面命题读数（非财务）：{'、'.join(by_evidence)}"
+            if calls:        # unsized since 12-08: a call, not a weight
+                head += f"\n    无截面成员（层分析师判断，不给权重）：{'、'.join(calls)}"
+            if no_call:
+                head += f"\n    无截面、无判断：{'、'.join(no_call)}"
             for d in payload.get("cross_section_divergence") or []:
                 moat = f" moat={d['moat_pricing']:+.1f}" if d.get("moat_pricing") is not None else ""
                 head += (f"\n    截面（{d['layer']}）{d['symbol']} 量化第{d['quant_rank']} → 复合第{d['rank']}{moat}"
@@ -819,8 +1024,9 @@ def material_block(snapshot) -> str:
     lines = [f"- {d['role']} [{d['scope']}] fresh · {d['projection_id']} sha256={d['content_hash']} · "
              + json.dumps({k: v for k, v in (d.get("payload") or {}).items() if k not in _BOOKKEEPING},
                           ensure_ascii=False)
-             for d in snapshot.optional_detail]
-    lines += [f"- 未纳入 {x['scope']} {x.get('projection_id') or ''}：{x['reason']}" for x in snapshot.optional_excluded]
+             for d in snapshot.optional_detail if d.get("role") == MATERIAL_ROLE]
+    lines += [f"- 未纳入 {x['scope']} {x.get('projection_id') or ''}：{x['reason']}" for x in snapshot.optional_excluded
+              if x.get("category", "fundamental_material") == "fundamental_material"]
     return "\n".join(lines)
 
 

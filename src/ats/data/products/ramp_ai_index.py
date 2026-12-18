@@ -145,6 +145,18 @@ def _discontinued(scope: str, methodology_regime: str) -> str:
     return "scope_discontinued" if only and only != methodology_regime else ""
 
 
+def level_rows(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return only source-native level rows for a Ramp slice."""
+    rows = item.get("rows") or []
+    return [row for row in rows if row.get("value") is not None and (
+        str(row.get("metric_id", "")).endswith("adoption_share")
+        or str(row.get("metric_id", "")).endswith("spend_per_employee")
+        or str(row.get("metric_id", "")).endswith("api_spend_share")
+        or ".token_spend_share_by_" in str(row.get("metric_id", ""))
+        or not row.get("metric_id")
+    )]
+
+
 def ramp_paid_adoption_snapshot(products, *, scope: str = "adoption_overall", period: str = "",
                                 periods: list[str] | None = None, as_of=None,
                                 include_vintages: bool = False, as_frame: bool = False,

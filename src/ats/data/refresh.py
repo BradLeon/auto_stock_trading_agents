@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -45,6 +46,11 @@ _SAFE_DERIVED_ACTIONS = {"evidence-observe", "chain-source-collect", "macro-news
 # Article evidence extraction reports `partial` when its per-run request cap left relevant articles for the next
 # run: expected, and the packet's reason names how many remain (article-witness-observations 2.3).
 _PARTIAL_OK_DERIVED = {"calendar-refresh", "calendar-finalize", "article-evidence-observe"}
+# A source that reads several independent routes marks each one that failed in its run note (``route_failed:<name>:``).
+# The other routes' data is published, so the run succeeds, and the ledger reason names the failed ones for the
+# dashboard and its alerts.
+PARTIAL_ROUTE_REASON = "partial_route_failed:"
+_ROUTE_FAILED = re.compile(r"route_failed:([a-z0-9_]+):")
 
 
 def _resolve_command(command: tuple[str, ...], window: str) -> tuple[str, ...]:
@@ -86,6 +92,12 @@ class RefreshJob:
     required_env: tuple[str, ...]
     approval_env: tuple[str, ...]
     retry_discovery_only: bool = False
+    # Same-day catch-up (2026-11-26): after the ordinary retries are spent, a failed window is tried again
+    # every `catch_up_interval_seconds` until `catch_up_attempts` more runs or the misfire grace ends. A source
+    # that is down for hours (TWS news, an expired login) is then collected the same day once it is back,
+    # instead of waiting for tomorrow's schedule.
+    catch_up_attempts: int = 0
+    catch_up_interval_seconds: int = 3600
     request_budget: int = 0           # derived jobs: requests one run may spend (0 = undeclared)
     entity: str = ""                  # set when expanded from an `entities:` list
 
@@ -212,8 +224,13 @@ def load_plan(path: str | Path = DEFAULT_CONFIG) -> RefreshPlan:
     sections = [("structured", raw.get("structured") or {}),
                 ("unstructured", raw.get("unstructured") or {}),
                 ("derived", raw.get("derived") or {})]
+    catch_up = controller.get("catch_up") or {}
+    catch_up_domains = set(catch_up.get("domains") or [])
     for domain, section in sections:
       for job_id, body, job_entity in _expand_jobs(section):
+        job_catch_up = {**({k: v for k, v in catch_up.items() if k != "domains"}
+                           if domain in catch_up_domains else {"attempts": 0}),
+                        **(body.get("catch_up") or {})}
         source_ids = tuple(body.get("sources") or ([body["source"]] if body.get("source") else []))
         dataset_ids = tuple(body.get("datasets") or [])
         if not source_ids or (domain == "structured" and not dataset_ids):
@@ -303,6 +320,8 @@ def load_plan(path: str | Path = DEFAULT_CONFIG) -> RefreshPlan:
                                ("public_terms_approval_env", "public_structured_page_policy_env")
                                if (body.get("scope") or {}).get(key)),
             retry_discovery_only=bool(body.get("retry_discovery_only", False)),
+            catch_up_attempts=max(0, int(job_catch_up.get("attempts") or 0)),
+            catch_up_interval_seconds=max(60, int(job_catch_up.get("interval_seconds") or 3600)),
             request_budget=int((body.get("request_budget") or {}).get("requests_per_run") or 0),
             entity=job_entity,
         ))
@@ -391,7 +410,8 @@ class RefreshLedger:
                 terminal.add("discovery_only")
             if row["status"] in terminal:
                 return None
-            if row["attempts"] >= job.max_attempts:
+            if row["attempts"] >= job.max_attempts + (
+                    job.catch_up_attempts if row["status"] == "failed" else 0):
                 return None
             if row["status"] == "running" and row["started_at"]:
                 age = now - datetime.fromisoformat(row["started_at"])
@@ -408,8 +428,11 @@ class RefreshLedger:
     def finish(self, key: str, attempt: int, started: datetime, ended: datetime,
                *, status: str, exit_code: int | None, reason: str, stdout_hash: str,
                refs: dict[str, list[str]], job: RefreshJob) -> None:
-        delay = job.backoff_seconds[min(attempt - 1, len(job.backoff_seconds) - 1)] \
-            if status == "failed" and job.backoff_seconds else 0
+        if status == "failed" and attempt >= job.max_attempts:
+            delay = job.catch_up_interval_seconds        # ordinary retries spent: hourly catch-up
+        else:
+            delay = job.backoff_seconds[min(attempt - 1, len(job.backoff_seconds) - 1)] \
+                if status == "failed" and job.backoff_seconds else 0
         next_retry = _iso(ended + timedelta(seconds=delay)) if status == "failed" else ""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -634,6 +657,23 @@ def _partial_runs_hold_data(rows: list[tuple]) -> bool:
     return bool(bad) and all(row[0] == "partial" and int(row[1] or 0) + int(row[2] or 0) > 0 for row in bad)
 
 
+def _failed_routes(rows: list[tuple]) -> list[str]:
+    """Route names a source marked as failed in its ingestion run notes (fourth column)."""
+    return sorted({name for row in rows for name in _ROUTE_FAILED.findall(str(row[3] or ""))})
+
+
+def _lost_group_sources(packet: dict[str, Any]) -> list[str]:
+    """Sources of a group release check that gave nothing, while the command as a whole still reports data.
+
+    2026-12-04: TickerTrends failed four weeks running inside `frontier_ai_labs_revenue` while Sacra succeeded,
+    and the job read as normal.
+    """
+    from .pipelines.structured.discovery import FAILED_DISCOVERY_STATUSES
+
+    return sorted({str(item.get("source_id") or "") for item in packet.get("sources") or []
+                   if isinstance(item, dict) and item.get("status") in FAILED_DISCOVERY_STATUSES} - {""})
+
+
 def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = False,
              only_job: str = "", data_db: Path | None = None,
              manual: bool = False) -> list[dict[str, Any]]:
@@ -726,7 +766,7 @@ def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = 
             if refs["runs"] and job.domain == "structured":
                 with sqlite3.connect(f"file:{data_db}?mode=ro", uri=True) as conn:
                     run_rows = conn.execute(
-                        "SELECT status, accepted, unchanged FROM structured_ingestion_runs WHERE run_id IN (" +
+                        "SELECT status, accepted, unchanged, note FROM structured_ingestion_runs WHERE run_id IN (" +
                         ",".join("?" for _ in refs["runs"]) + ")", refs["runs"]).fetchall()
                 statuses = [row[0] for row in run_rows]
             action = job.command[2]
@@ -734,7 +774,7 @@ def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = 
                 (action == "release-check" and "--ingest-new" in job.command) or \
                 action == "frontier-capability-audit" or action in {"article-ingest", "document-ingest", "fixed-ingest"}
             accepted_packet_statuses = {"succeeded", "no_change"}
-            if job.domain == "structured" and action in {"ingest", "release-check"}:
+            if job.domain == "structured" and action in _SAFE_ACTIONS:
                 accepted_packet_statuses.add("partial")       # judged below from the run rows
             if action in {"calendar-refresh", "calendar-finalize"}:
                 accepted_packet_statuses.add("partial")
@@ -757,7 +797,9 @@ def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = 
             elif action in {"calendar-refresh", "calendar-finalize"}:
                 status, reason = packet_status, ""
             elif _partial_runs_hold_data(run_rows):
-                status, reason = "succeeded", "partial_rows_held_back"
+                failed_routes = _failed_routes(run_rows)
+                status, reason = "succeeded", (PARTIAL_ROUTE_REASON + ",".join(failed_routes)
+                                               if failed_routes else "partial_rows_held_back")
             elif any(s not in {"succeeded", "no_change"} for s in statuses):
                 status, reason = "failed", "ingestion_failed"
             elif action == "ingest" and not refs["runs"]:
@@ -769,8 +811,18 @@ def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = 
                 status, reason = "failed", "source_check_missing"
             elif action in {"article-ingest", "document-ingest", "fixed-ingest"} and not refs["runs"]:
                 status, reason = "failed", "article_ingestion_run_missing"
+            elif action == "article-ingest" and (packet.get("discovery") or {}).get("breaker") == \
+                    "historical_news_no_callback":
+                # TWS answered nothing (2026-11-26). Yahoo may have filled in, but the primary source is down until
+                # the operator relaunches TWS: keep the run failed so the hourly catch-up retries it and the alert
+                # carries the action.
+                status, reason = "failed", "ibkr_historical_news_no_callback"
             elif action in {"article-ingest", "document-ingest", "fixed-ingest"} and packet_status == "quarantined":
                 status, reason = "quarantined", "article_admission_rejected"
+            elif action == "article-ingest" and packet_status == "pending_human_review" and refs["published"]:
+                # Some articles wait for review, the rest were published: the run did collect (11-24 published 23
+                # IBKR articles yet read as "discovery only" because of the Yahoo items held for review).
+                status, reason = "succeeded", "partial_review_held_back"
             elif action == "article-ingest" and packet_status == "pending_human_review":
                 status, reason = "discovery_only", "human_review_required"
             elif action == "article-ingest" and packet_status == "unreachable":
@@ -797,6 +849,14 @@ def run_tick(plan: RefreshPlan, *, now: datetime | None = None, dry_run: bool = 
                 status, reason = "no_change", "upstream_no_change"
             else:
                 status, reason = "succeeded", ""
+            # A group check hides a dead source behind the others: name it the way lost routes are named, so the
+            # dashboard turns yellow (red from the second run) and the alert says which source.
+            if status in {"succeeded", "no_change"} and action == "release-check" and len(job.sources) > 1:
+                lost = _lost_group_sources(packet)
+                if lost:
+                    if reason.startswith(PARTIAL_ROUTE_REASON):
+                        lost = sorted(set(lost) | set(reason[len(PARTIAL_ROUTE_REASON):].split(",")))
+                    reason = PARTIAL_ROUTE_REASON + ",".join(lost)
         except subprocess.TimeoutExpired:
             code, output_hash, refs = None, "", {"runs": [], "checks": [], "raw": [], "admission": [], "published": []}
             status, reason = "failed", "command_timeout"

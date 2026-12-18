@@ -60,11 +60,52 @@ def test_anthropic_job_adoption_has_no_default_trading_weight_or_route():
         body = yaml.safe_load(path.read_text(encoding="utf-8"))
         if path == ROOT / "config/data/target_dataflow_coverage.yaml":
             body = _active_manifest(body)
+        elif path == ROOT / "config/data/schedules.yaml":
+            body = _without_collection_jobs(body)
+        elif path == ROOT / "config/ops/catalog_zh.yaml":
+            body = _without_dashboard_notes(body)
         text = yaml.safe_dump(body)
         for token in FORBIDDEN:
             if token in text:
                 violations.append(f"{path.relative_to(ROOT)} contains {token}")
     assert violations == []
+
+
+COLLECTION_JOB = "anthropic_economic_index_weekly"
+
+
+def _without_collection_jobs(body):
+    """Fetching the source on a schedule (b321b5b) is not consuming it. Only that one job, and only while it is a
+    plain release check, is set aside; any other mention in schedules.yaml is still a violation."""
+    body = copy.deepcopy(body)
+    jobs = body["structured"]["jobs"]
+    job = jobs.get(COLLECTION_JOB)
+    if job and job["command"].startswith("ats data release-check --source anthropic_economic_index ") \
+            and job["source"] == "anthropic_economic_index" and job["datasets"] == ["ai_work_adoption"]:
+        del jobs[COLLECTION_JOB]
+    return body
+
+
+def _without_dashboard_notes(body):
+    """The ops dashboard's Chinese note for that job: display text, read by no decision path."""
+    body = copy.deepcopy(body)
+    note = body["jobs"].get(COLLECTION_JOB) or {}
+    if set(note) <= {"label", "what", "source", "used_by", "if_broken"}:
+        body["jobs"].pop(COLLECTION_JOB, None)
+    return body
+
+
+def _schedules(jobs):
+    return {"structured": {"jobs": jobs}}
+
+
+def test_only_the_plain_collection_job_is_set_aside():
+    job = {"command": "ats data release-check --source anthropic_economic_index --ingest-new",
+           "source": "anthropic_economic_index", "datasets": ["ai_work_adoption"]}
+    for jobs in ({COLLECTION_JOB: {**job, "command": "ats workflow run --task sector-review"}},
+                 {"another_job": job}):
+        assert "anthropic_economic_index" in yaml.safe_dump(_without_collection_jobs(_schedules(jobs)))
+    assert "anthropic" not in yaml.safe_dump(_without_collection_jobs(_schedules({COLLECTION_JOB: job})))
 
 
 def _active_manifest(body):

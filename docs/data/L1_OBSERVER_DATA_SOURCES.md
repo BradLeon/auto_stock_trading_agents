@@ -81,6 +81,9 @@
 | `sacra_public_company_profiles` | Sacra 公开公司页<br>`sacra.com/c/openai/`、`sacra.com/c/anthropic/` | 每轮每页**只探测一次**，原始 HTML 存为 constrained snapshot；后续解析/入库/报告离线复用该 artifact。静态 HTML 缺 Revenue 段时允许单次受控 browser snapshot 回退 | 免费、免登录；**明令禁止**付费 API 与 MCP | 每 7 天 | `frontier_ai_labs_revenue_p7d_refresh` |
 | `tickertrends_public_research` | TickerTrends 公开研究文<br>`blog.tickertrends.io/api/v1/posts/anthropic-vs-openai-arr-tracking` | 每周期一次公开 Substack post API；判变依据是准入数值的**语义指纹**而非页面字节（`body_html` 每次重新序列化）。离线路线仍保留冻结 seed `tests/fixtures/.../tickertrends_anthropic_vs_openai_arr_tracking.json` | 免费、免鉴权；**禁止**付费 API 与 MCP | 每 7 天（与 Sacra 同一研究对象，共用发现组） | `frontier_ai_labs_revenue_p7d_refresh`（每 7 天，组 `frontier_ai_labs_revenue`） |
 | `openrouter_rankings` | OpenRouter Rankings Data API<br>`openrouter.ai/api/v1/datasets/rankings-daily` | 文档化的每日 token 数据集；14 天重叠窗口回补；不抓页面、不推 request share | 需免费 bearer key `OPENROUTER_API_KEY`；数据许可 CC BY 4.0 | 上游日更，**我方每 7 天**（2026-09-19 起） | `openrouter_rankings_p7d_ingest`（每 7 天） |
+| `epoch_capabilities_index` | Epoch AI<br>`epoch.ai/data/eci_scores.csv` | 每 7 天下载一次公开 CSV，整份存为当日快照；固定点变动即拒收 | 免费、免鉴权；CC BY 4.0 须署名 | 上游随评测更新，**我方每 7 天** | `epoch_capabilities_index_p7d_ingest` |
+| `artificial_analysis_indices` | Artificial Analysis 官方免费数据接口<br>`artificialanalysis.ai/api/v2/language/models/free` | 每 7 天分页取完整模型列表（现为 4 页），整份存为当日快照；指数换主版本即拒收 | 免费密钥 `ARTIFICIAL_ANALYSIS_API_KEY`（每天 100 次）；仅内部使用、须署名、不得转发原始数据 | 上游随评测更新，**我方每 7 天** | `artificial_analysis_indices_p7d_ingest` |
+| `getdeploying_gpu_prices` | GetDeploying 公开周度数据集<br>`getdeploying.com/dataset/gpu-prices/weekly.csv` | 每周下载一次公开 CSV，整份存档，只入库登记型号的按需行（判读）、现货与 12 个月预订行（旁证）；列变化或型号缺按需行即拒收 | 免费、免鉴权；数据文件 CC BY 4.0 须署名 | 上游日更当周数据，**我方每周二** | `getdeploying_gpu_prices_weekly_ingest` |
 | `frontier_ai_capability` | LiveBench、Terminal-Bench 4.0、Terminal-Bench-Science 0.1、OSWorld 2.0、AutomationBench、SciCode、CritPt、MMMU-Pro、Toolathlon Verified、SpreadsheetBench 2、Humanity's Last Exam 的公开 Git/CSV/JSON/HTML | 一轮批量探测 11 条公开路线，再本地解析；Git 记 commit/blob SHA，JSON/HTML 记 ETag/Last-Modified、结构指纹与 payload hash；无条件请求（etag/last_modified/git_sha/payload_sha256） | 免费；AA 付费 API **非必需**；公开结构化页面需双门禁 fail-closed | 事件驱动，**我方每 7 天**（2026-09-19 起，取消热度分级） | `..._model_discovery_p7d`、`..._benchmark_probe_p7d`、`..._official_release_probe_p7d`、`..._full_audit_p7d` |
 | `frontier_ai_capability_official_lab` | OpenAI/Anthropic/Google/xAI/DeepSeek/Moonshot/Tencent/Z.ai/Alibaba 官方发布与 model card | 只发现官方自报身份与分数，**永不覆盖**第三方观察 | 免费 | 事件驱动，**我方每 7 天**（2026-09-19 起） | `..._official_release_probe_p7d` |
 
@@ -177,7 +180,7 @@
 
 **数值保障**：正数、币种、参考期、metric/observation identity、引用链（publisher/origin）缺一即隔离；跨来源同期间差异超过 **10%** 写入 `source_conflict` 警报，headline 按 identity→source→known_at 优先级选取，**候选一律不删除、估算不升级为公司披露**；`reconciliation_relative_tolerance: 1e-9`；`freshness_hours_max: 336`。
 
-**已知限制**（2026-09-13 审阅后判定可接受，记录在案）：趋势 cell 键为 `(entity_id, metric_id, observation_identity, currency, methodology_regime)`，**不含 `raw_metric_label` 与估算机构**，因此 TickerTrends 的「ARR」与 Sacra 的「annualized revenue」会并入同一条序列；Anthropic 2026-06→07 的回落属换估算机构的口径切换而非收入下滑，且 −6.6% 未触及 10% 反向阈值，`expanding` 结论不会提示。另有一项参考期推断：OpenAI 的 `2025-12 = $20B` 由原句 "up from $20B at the end of 2025" 推断得出，来源并未显式给出 12 月数值。
+**来源分列**（2026-11-26 起）：趋势单元的键含来源，TickerTrends、Sacra 与公司文件各成一条序列，不再跨来源连线（此前 Anthropic 2026-06→07 出现过换估算机构造成的假回落）。另有一项参考期推断：OpenAI 的 `2025-12 = $20B` 由原句 "up from $20B at the end of 2025" 推断得出，来源并未显式给出 12 月数值。
 
 **时效性**：Sacra 每 7 天探测（`freshness_hours_max: 336`）；TickerTrends 无周期。库内收入观察共 13 条（Sacra 8 + TickerTrends 5），其中 Sacra 的 `2028`、`2030` 属于前瞻期，**不得混入历史实际**。
 
@@ -185,8 +188,45 @@
 
 - **观察对象**：OpenRouter 公共路由的每日 token 用量，按模型与作者拆分，`Other` 为一等来源桶。
 - **准确性保障**：只消费文档化的每日数据集，**不抓排行榜页面**；`token_nonnegative_integer`；`daily_model_identity_unique`；`top_n_plus_other`（top 50 + Other）；作者别名表显式版本化，未知作者保持 unknown；派生指标（`model_tokens`、`author_tokens`、`token_share`、`concentration_top_n`、`concentration_hhi`）**仅在完整 UTC 周上进入趋势产品**。
-- **必须注意**：只代表 OpenRouter 自身，**不是全市场**；token 不是请求数、客户数或收入——catalog 明确 `revenue_conversion: forbidden`、`request_share: unavailable`；`public_routed_scope_only`。
+- **必须注意**：只代表 OpenRouter 自身，**不是全市场**；token 不是请求数、客户数或收入——catalog 明确 `revenue_conversion: forbidden`、`request_share: unavailable`；`public_routed_scope_only`。唯一允许的"用量 × 价格"产品是 3.6.1 的估算花费份额。
 - **时效性**：日频，含 14 天重叠窗口回补；`freshness_slo_days: 3`；最近入库 2026-09-15，最新数据期 2026-09-14。
+- **版本与 `no_change`**：写入前，每行与同一模型、同一日期的最新版本比较；只有抓取时间或请求窗口（`raw.meta`）不同记 `unchanged`，整批如此记 `no_change`。token、来源行字段、模型名、厂商归属（含别名表变化）、排名、免费路由标记、方法口径或质量状态变化才追加版本，改回旧值也追加。当前视图的 OpenRouter 产品对同一模型、日期、方法口径只取最新一行；通用序列查询仍会按序列分别返回修订前后的行。没变化的日子保留首次写入时间和当时的 `as_of`；每次抓取仍归档原始载荷并写准入记录。
+
+### 3.6.1 `openrouter_pricing` — 模型标价与估算花费份额
+
+L1 观察器不读这个来源；它供 ANT 观测使用（`openrouter_model_price_series`、`openrouter_estimated_spend_share_series`）。
+
+**价格怎么采**
+
+- 来源是公开模型列表 `openrouter.ai/api/v1/models`，免鉴权，每天 07:45 UTC 一次。
+- 每个模型存输入、输出两条单价，单位 USD / 百万 token，按日期保存；同一天价格变化追加修订版本。
+- 只有当天的价格可取，**历史从首次采集开始**，漏掉的日子补不回来。
+- 不记价格的条目：指向别名的条目；价格为 -1 的路由类条目（价格取决于它选中的模型）；价格条件无法折成单一单价的条目。
+- 分时定价（按星期和钟点）：按各时段时长折成一周平均价。列表顶层价格是请求那一刻的时段价，不直接用。
+- 按提示长度分档：用最短提示那一档。
+- 免费路由（`:free`）记价格 0。
+- 缓存读取价随输入价一起留存（`cache_read_price`），估算目前不使用它。
+
+**列表价代表什么**
+
+- 是模型默认端点（通常为原厂）当时的标价，含正在进行的折扣；折扣结束会表现为涨价。
+- 开源权重模型有几十家服务商，价格相差可达十倍以上。2026-11-27 抽查 DeepSeek V4.1 Flash 1017：原厂输入价 0.30，网页首屏显示的最低价是 0.036。
+
+**估算花费份额怎么算**
+
+- 逐日：某模型当日 token × (输入占比 × 输入价 + 输出占比 × 输出价)。输入占比是声明的假设，写在 `config/data/structured.yaml` 的 `openrouter_model_pricing_daily.quality.estimated_spend.input_token_share`，每个结果原样披露。
+- 当日价格 = 该日或之前最近一次快照，最多沿用 `max_snapshot_gap_days`（2）天；**从不使用之后的价格**。
+- 只发布完整 UTC 周；周内任何一天没有可用快照，整周返回"无价格数据"并列出缺价日期。价格采集开始前的周同样如此。
+- 份额 = 作者估算花费 ÷ 当周全部有价格用量的估算花费。`Other` 桶和列表里查不到的模型进"无价格"桶，不进分母，结果披露它占的 token 比例；超过 20% 带可靠性警告。
+- 每周另披露免费路由、分时定价、分档定价模型各占多少 token。结果不给金额。
+
+**为什么它不是收入**
+
+- 排行数据不区分输入与输出 token，比例是假设。
+- 标价不是实付价：缓存读写折扣、批量价、长提示加价、自带密钥和企业折扣都没有计入。差距很大：2026-11-27 模型网页上的实付输入均价，Claude Opus 5.5 为 0.63（标价 4），GPT-6.2 Astra 为 0.90（标价 8），主要因为缓存读取占大头。
+- 同一模型经不同服务商路由价格可以不同，列表只给一个价。
+- 只覆盖 OpenRouter 公共路由，不含直连各厂商接口、订阅和企业合同。
+- 因此只看同一口径下的**趋势和拐点**；不当作绝对份额，不称为收入、实际支出或市场份额。
 
 ### 3.7 `frontier_ai_capability` + `..._official_lab` — 原始能力前沿
 
@@ -195,6 +235,66 @@
 - **必须注意**：`NA` 是显式状态（`not_evaluated` / `pending_publication` / `not_self_reported` / `not_applicable` / `non_comparable` / `source_unavailable` / `withdrawn`），**不得当零分**；不同 task set、harness、grader 或 metric semantic 的分数进事件账本（AutomationBench、OSWorld 2.0、Toolathlon Verified、SpreadsheetBench 2），**不得混入统一矩阵或横向排名**；不同 Lab 的近似版本不能填充精确旗舰列。
 - **权限现实**：Artificial Analysis 付费 API 从未作为前置条件；2026-09-17 实测其 `/api/v2/language/models` 在免费计划下返回 HTTP 403（`requires a Pro subscription`）。公开结构化页面的使用需同时满足 `ATS_FRONTIER_AI_ALLOW_PUBLIC_STRUCTURED_PAGES` 与 `ATS_FRONTIER_AI_PUBLIC_TERMS_APPROVED` 两个门禁，任一关闭即 fail-closed；禁止浏览器视觉抓取，禁止绕过登录或付费墙。`fixture=true` 或 synthetic 数据只能用于解析测试，禁止进入 platform。
 - **当前状态**：最近一次探测为 `unreachable`（`no_entitled_or_allowed_capability_slice`），即当轮无合规切片；库内 245 条成绩观察来自公开 Git/JSON 路线，覆盖至 2026-09-18。**这不等于来源没有数据**，也不得把 NA 解释成没有数据。
+
+### 3.7.1 `epoch_capabilities_index` — Epoch 能力指数
+
+L1 观察器不读这个来源；它供 ANT 观测使用（`epoch_capability_index`）。
+
+- 来源是 Epoch AI 的公开文件 `epoch.ai/data/eci_scores.csv`，免鉴权，每 7 天一次。许可 CC BY 4.0，引用时署名"Epoch AI, Epoch Capabilities Index"。
+- 文件给出每个模型当前的指数估计和可信区间。Epoch 会随新评测结果重新拟合，所以每次采集整份存成当日快照；**快照历史从首次采集开始**，读取默认给查询时点能看到的最新快照。
+- 指数标度任意，固定点为 Claude 3.5 Sonnet = 130、GPT-5 = 150。任一固定点缺失或偏移超过 0.05，整次采集按口径变化拒收。
+- **不进 11×9 百分比矩阵，也不参与 A/B 判定和 L1 读数。**
+- 文件里的日期记为 `epoch_listed_date`，不当发布日期；发布日期和旗舰仍只取自 `config/data/model_releases.yaml`。
+- 机构名按固定对照表归到九家实验室（多机构取第一个），其余机构保留原名、不归属。
+- 某模型从文件里消失后，新快照不再列出它。
+
+### 3.7.2 `artificial_analysis_indices` — Artificial Analysis 指数
+
+L1 观察器和任何模型任务都不读这个来源；读取入口 `artificial_analysis_model_indices` 只供本人查看。
+
+- 只走官方免费接口。网站[条款](https://artificialanalysis.ai/terms-of-use)禁止脚本查询和抓取，本来源不请求任何网页。
+- 内容：智能指数、六个行业能力指数（财务会计、战略运营、法律、医疗、工程、经济）、跑完智能指数的每任务成本与总成本（USD）。接口没给的值不记，不当零分。
+- **单项评测分数（含 GDPval-AA、Harvey LAB-AA、APEX-Agents-AA）不在免费档**，需付费订阅；这里不从别处填补。
+- 指数换主版本（现为 5）整次拒收。智能指数与成本带指数版本号；能力指数单独定版，接口不返回版本。
+- 接口里的发布日期记为 `aa_listed_release_date`，不当发布日期。实验室归属按创建者固定编号对照。
+- 同一模型的不同推理档位（名称括号内）是不同行。
+- 数据条款（[Data Platform Terms](https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf) v1.1，2026-08-19）：内部使用包括本人研究与决策；公开引用须署名；未经书面同意不得用数据开发、训练或改进 AI 系统；订阅或访问终止后 30 天内删除原始数据（`purge-source`）。
+- 快照历史从首次采集开始。
+
+### 3.7.3 `getdeploying_gpu_prices` — GPU 租赁挂牌价
+
+L1 观察器不读这个来源；它供 ANT 观测使用（`gpu_rental_price`）。2026-11-27 用户选定。
+
+**怎么采**
+
+- 来源是公开数据文件 `getdeploying.com/dataset/gpu-prices/weekly.csv`，免鉴权，每周二 08:10 UTC 一次，只请求这一个文件，不访问网页和付费接口。
+- 数据文件按 CC BY 4.0 发布，引用时署名"GetDeploying GPU price dataset"并附数据页链接。许可只覆盖数据文件；[站点条款](https://getdeploying.com/terms)禁止未经同意抓取站内内容，是否包括定期读取该文件，条款没有写清。
+- 型号名单、旁证形态与趋势门槛写在 `config/data/structured.yaml` 的 `gpu_rental_price_weekly.quality`。入库按需（`on_demand`）、现货（`spot`）、12 个月预订（`reserved_12m`）三种行，各成一条序列，不合并；其他期限和 `CUSTOM` 行不入库。
+
+**三种价的角色**（用户 2026-11-27）
+
+- 按需价是判读用价，覆盖状态只由它决定。
+- 现货价与 12 个月预订价只作旁证：不用于触发趋势规则；某型号没有旁证行不影响入库。
+- 现货在行业里通常指供应商可随时收回的算力，各家条款不同；预订价是当周新签合同的挂牌报价。
+- 三种形态各自取中位数，供应商组成不同，形态之间的价差不是同一批供应商的比价。
+- 来源说明：计入所有未标售罄的挂牌价，含可用性未知或排队的（占多数），未核实能否租到。
+
+**读数是什么**
+
+- 值取 `provider_median_price`：每家供应商先取自家中位数，再取跨供应商中位数，单位美元每 GPU 小时。它是挂牌价，不是成交价。
+- 供应商进出会改变读数，所以每个值旁边保留供应商数。
+- 周以周一标记，当周未结束时会变；变化追加版本，没变化记 `unchanged`。
+- 文件只保留近 53 周，更早的历史靠我方累积。
+
+**趋势与状态**
+
+- 月值取该月各周读数的中位数，只用整月各周都已结束、且至少 3 周有数的月份。
+- 方向需要至少 3 个连续整月；不足时为 `insufficient_history`。
+- 用到的月份里任一周供应商少于 10 家，标 `thin_sample`。
+- 从未采到为 `uncovered`；最新一周早于读取日 21 天以上为 `stale`。这些状态都不代表价格持平。
+- 列缺失、行不完整、日期异常、同型号同形态同周重复、名单内型号缺按需行、文件行数过少，整次拒收。
+- 按需行数值异常也整次拒收。旁证行数值异常只隔离该行并记原因，本次运行记 `partial`；文件保留 53 周，同一坏行会让之后每次运行都记 `partial`，直到它改正或移出文件。
+- 读取结果里按需序列在 `series[]`，旁证在每个型号的 `corroboration.spot`、`corroboration.reserved_12m`，各自带状态。
 
 ---
 
@@ -233,7 +333,7 @@
 
 **数据可比性**
 
-1. 收入趋势 cell 不区分估算机构与原始标签，跨机构口径切换会被画成同一序列（见 3.5）。
+1. 收入趋势按来源分列（见 3.5），但同一来源内部改换原始标签仍在同一序列里。
 2. BTOS 波次必须按整数排序，且 2025-11 前后不可合并。
 3. Anthropic Economic Index 职业/任务两种切法不可相加或平均。
 4. Ramp vendor 份额可重叠、model share 非采用率；OpenRouter `Other` 桶不可忽略。
@@ -251,7 +351,7 @@
 10. Anthropic Economic Index 的 O\*NET 关系覆盖率约 78.5%，低于代码内 99% 期望线，仅记警告；影响补充覆盖指标，不影响四条核心序列。
 11. ~~`us_census_btos` 与 `rps_genai_adoption` 仍未提升到 `platform`~~ —— **已于 2026-09-19 解决**：两者签入基线改为 `platform`，生效模式随之切换；签入基线、本文件与 `STRUCTURED_DATA_OPERATIONS.md` §10.2 的不一致同时消除。
 12. **7 天节奏带来的新鲜度代价（2026-09-19 起）**：OpenRouter 与 frontier 能力路线上游都是日更或事件驱动，统一降到 7 天后，新 token 周与新 benchmark 成绩最多延迟 7 天入库。若某个模型在窗口内发布了关键成绩，Observe 报告在那一周内不会反映它。这是刻意用新鲜度换成本与节奏一致性，不是缺陷。
-13. **双来源同节奏后的残余风险**：TickerTrends 现在与 Sacra 同在 7 天节拍上，而趋势 cell 键不含估算机构，因此两家的「ARR / annualized revenue」仍会并入同一条序列。语义指纹能挡住**同一来源**的标记漂移，挡不住**不同估算机构之间**的口径差异——这与 3.5 记录的已知限制是同一个根因。
+13. **双来源同节奏**：TickerTrends 与 Sacra 同在 7 天节拍上，两家各成一条序列；语义指纹只能挡住同一来源的标记漂移，两家数值之间仍不可直接比较。
 
 **容量**
 

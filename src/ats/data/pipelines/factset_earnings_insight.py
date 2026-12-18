@@ -966,6 +966,10 @@ class FactSetWeeklyPipeline:
             'earnings_revenue_growth', 'net_profit_margin', 'eps_guidance',
             'geographic_revenue_exposure', 'forward_pe', 'target_ratings',
         }
+        if not any('net_profit_margin' in chart.groups for chart in chart_inventory):
+            # Some issues carry no net profit margin chart at all (2026-11-20); the layout inventory declares the
+            # report without it, so it is not missing here either. A chart that is present stays required.
+            required_chart_ids.discard('net_profit_margin')
         expected_technology_charts = {group.chart_id for group in technology}
         missing_technology_charts = sorted(required_chart_ids - expected_technology_charts)
         discovered_periods = {

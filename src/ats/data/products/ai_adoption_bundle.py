@@ -325,6 +325,66 @@ def build(products, *, as_of: datetime | None = None, snapshot_consumer: str = "
     return body
 
 
+def source_axis_rows(bundle: dict[str, Any]) -> list[dict[str, Any]]:
+    """One overview row per axis of the bundle: headline, period, trend status, speaker's unit and denominator.
+
+    Shared by the L1 observer report and the chain evidence adapter, so both quote the same reading.
+    """
+    out = []
+    for axis_id, axis in (bundle.get("axes") or {}).items():
+        headline, trend = axis.get("headline") or {}, axis.get("trend", {})
+        value = headline.get("value")
+        if value is None and axis_id == "task_production":
+            value = headline.get("production_traffic_share_pct")
+        row = {"axis_id": axis_id, "axis_label": axis.get("label"),
+               "source_id": axis.get("source_id"), "period": axis.get("period"),
+               "headline_value": value, "headline_unit": headline.get("unit", "percent"),
+               "trend_status": trend.get("status"),
+               "statistical_unit": axis.get("statistical_unit"),
+               "denominator": axis.get("denominator"), "geography": axis.get("geography"),
+               "input_observation_ids": trend.get("input_observation_ids", []),
+               "trend_explanation": trend.get("steps", []),
+               "trend_net_change_pp": trend.get("net_change_pp"),
+               "trend_slope_pp_per_period": trend.get("linear_slope_pp_per_period"),
+               "comparable_period_count": len(trend.get("periods", []))}
+        if axis_id == "worker_persistence":
+            row["axis_label"] = "员工近期工作使用率（群体）"
+        elif axis_id == "task_production":
+            row["statistical_unit"] = "published Claude 1P API task cell"
+            row["denominator"] = "当月 Claude 1P API 全部使用流量"
+        out.append(row)
+    return out
+
+
+def paid_procurement_axis(adoption_overall: dict[str, Any]) -> dict[str, Any]:
+    """The fourth axis, from Ramp's own `adoption_overall` series; never averaged with the other three."""
+    from .ramp_ai_index import level_rows
+
+    rows = sorted(level_rows(adoption_overall), key=lambda row: str(row.get("period", "")))
+    periods = sorted({str(row.get("period", ""))[:7] for row in rows if row.get("period")})
+    latest = periods[-1] if periods else ""
+    status, net_change = "insufficient_history", None
+    if len({str(row.get("period", ""))[:7] for row in rows}) >= 3:
+        net_change = float(rows[-1]["value"]) - float(rows[0]["value"])
+        status = ("expanding" if net_change > 0.1 else "contracting" if net_change < -0.1 else "stable")
+    return {
+        "axis_id": "paid_procurement", "axis_label": "企业付费采购与支出",
+        "source_id": "ramp_ai_index", "period": latest,
+        "headline_value": next((row.get("value") for row in rows
+                                if latest and str(row.get("period", ""))[:7] == latest), None),
+        "headline_unit": "percent",
+        "trend_status": status, "statistical_unit": "Ramp 网络中相关付款企业 cohort",
+        "denominator": "Ramp 相关企业 cohort；不是全美企业、员工或席位总数",
+        "geography": "Ramp customer network",
+        "input_observation_ids": sorted({str(row.get("observation_id")) for row in rows
+                                         if row.get("observation_id")}),
+        "trend_explanation": ["只在 Ramp adoption_overall 的 source-native 月度序列内判断方向。"],
+        "trend_net_change_pp": net_change, "trend_slope_pp_per_period": None,
+        "comparable_period_count": len(periods),
+        "role": "primary_evidence_axis",
+    }
+
+
 def replay(products, snapshot_id: str) -> dict[str, Any] | None:
     replayed = products.replay_snapshot(snapshot_id)
     if replayed is None:

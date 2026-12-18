@@ -45,6 +45,9 @@ def env(monkeypatch):
     return state
 
 
+OFF = ["清单外：董事会调查 CEO"]   # these tests publish without a register (l1-model-layer-coverage 2.5)
+
+
 def _register_view():
     return mat.RiskRegisterView(items=[mat.RiskItemView(key="key_person", label="创始人 CEO 稳定", kind="key_person",
                                                         falsifier="CEO 离任或被董事会调查")])
@@ -88,7 +91,7 @@ def test_without_a_baseline_confidence_is_capped(env):
     env["baseline"] = {"symbol": "NVDA", "fiscal_label": "", "narrative": "", "dim_keys": []}
     store = Store()
     mat.run_material_pass(material_request("NVDA", component_refs=["brief-1#NVDA-1"]), store=store,
-                          rate=lambda ctx: _review_view(confidence=0.9))
+                          rate=lambda ctx: _review_view(confidence=0.9, hit_items=["清单外：CEO 被董事会调查"]))
     payload = store.saved[-1].payload
     assert payload["no_baseline"] is True and payload["confidence"] == 0.3
 
@@ -102,7 +105,7 @@ def test_a_component_not_in_the_readable_brief_is_refused(env):
 def test_advice_in_the_narrative_is_refused(env):
     with pytest.raises(tp.EnvelopeValidationError):
         mat.run_material_pass(material_request("NVDA", component_refs=["brief-1#NVDA-1"]), store=Store(),
-                              rate=lambda ctx: _review_view(narrative="建议减持英伟达"))
+                              rate=lambda ctx: _review_view(narrative="建议减持英伟达", hit_items=["清单外：CEO 被调查"]))
 
 
 def test_init_registers_is_a_dry_run_by_default():
@@ -118,8 +121,8 @@ def test_an_expired_material_review_is_not_reused_and_a_new_development_republis
     assert task_registry().spec("fundamental-material").freshness_seconds == 14 * 86_400
     store = Store()
     request = material_request("NVDA", component_refs=["brief-1#NVDA-1"])
-    mat.run_material_pass(request, store=store, rate=lambda ctx: _review_view())
-    mat.run_material_pass(request, store=store, rate=lambda ctx: _review_view(thesis_status="falsified"))
+    mat.run_material_pass(request, store=store, rate=lambda ctx: _review_view(hit_items=OFF))
+    mat.run_material_pass(request, store=store, rate=lambda ctx: _review_view(thesis_status="falsified", hit_items=OFF))
     reviews = [e for e in store.saved if e.agent_role == "fundamental_material_review"]
     assert len(reviews) == 2 and reviews[-1].payload["thesis_status"] == "falsified"
 
@@ -171,5 +174,5 @@ def test_a_newer_brief_does_not_break_a_review_of_the_cited_one(env, monkeypatch
     monkeypatch.setattr(read_scope, "read_projection", read)
     store = Store()
     mat.run_material_pass(material_request("NVDA", component_refs=["brief-1#NVDA-1"]), store=store,
-                          rate=lambda ctx: _review_view())
+                          rate=lambda ctx: _review_view(hit_items=OFF))
     assert seen == ["brief-1"] and "brief-1" in store.saved[-1].input_refs

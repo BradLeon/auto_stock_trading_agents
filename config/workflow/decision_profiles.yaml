@@ -36,3 +36,10 @@ profiles:
 optional_categories:
   ai_hardware:
     fundamental_material: fundamental_material_review
+    # ant-decision-integration：持仓论点监测，发布后 8 天内有效；过期只在明细里注明，不阻断周期
+    thesis_monitor: thesis_monitor
+
+# ant-decision-integration D1：退出信号表态关口（主理人与风控之间）。enabled=false 时只记录"本会退回"的内容、
+# 不退回修订；经合成退出信号回放验证（任务 2.3）后由用户决定打开。用户 2026-12-10 打开（7.1 回归新增失败 0）。
+thesis_signal_gate:
+  enabled: true

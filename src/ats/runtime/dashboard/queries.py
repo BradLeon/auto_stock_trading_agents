@@ -140,6 +140,8 @@ class SourceRow:
     last_healthy_at: datetime | None = None
     last_new_at: datetime | None = None
     consecutive_failures: int = 0
+    consecutive_partial: int = 0     # successful runs in a row that lost at least one route of the source
+    failed_routes: str = ""          # the routes the latest of those runs lost
     data_time: DataTime = field(default_factory=DataTime)
     light: str = "grey"        # green / yellow / red / grey
     light_reason: str = ""
@@ -147,7 +149,8 @@ class SourceRow:
 
 
 def assess(enabled: bool, slo_days: int, last_healthy_at: datetime | None, now: datetime,
-           consecutive_failures: int = 0, interval_days: float = 0) -> tuple[str, str]:
+           consecutive_failures: int = 0, interval_days: float = 0,
+           consecutive_partial: int = 0, failed_routes: str = "") -> tuple[str, str]:
     """(light, reason). Freshness against the SLO (Q3) AND what the latest attempts did.
 
     2026-11-21 (user): three calendar jobs showed 正常 next to a red 失败 because the light only looked at
@@ -157,6 +160,10 @@ def assess(enabled: bool, slo_days: int, last_healthy_at: datetime | None, now: 
       plus one day, and never earlier than half of the SLO (a weekly job on day 6 of a 10-day SLO is on
       schedule, not a warning: 17 weekly jobs sat yellow every week under the bare half-SLO line);
     - green otherwise; a disabled job is grey.
+
+    2026-11-27 (user): a run that succeeded but lost some routes of its source is not normal either (two
+    routes failed for five weeks behind a green light): yellow once, red from the second run in a row,
+    naming the routes.
     """
     if not enabled:
         return "grey", "已停用"
@@ -167,8 +174,12 @@ def assess(enabled: bool, slo_days: int, last_healthy_at: datetime | None, now: 
         return "red", f"已超 SLO：距最近正常运行 {age:.1f} 天 > {slo_days} 天"
     if consecutive_failures >= 2:
         return "red", f"连续失败 {consecutive_failures} 次"
+    if consecutive_partial >= 2:
+        return "red", f"部分路由连续 {consecutive_partial} 次失败：{failed_routes}"
     if consecutive_failures == 1:
         return "yellow", "最近一次运行失败"
+    if consecutive_partial == 1:
+        return "yellow", f"部分路由失败：{failed_routes}"
     due = max(slo_days / 2, interval_days + 1) if interval_days else slo_days / 2
     if age > due:
         return "yellow", f"已错过计划运行：距最近正常运行 {age:.1f} 天（SLO {slo_days} 天）"
@@ -233,8 +244,48 @@ def _data_times(data_conn, jobs) -> dict[str, DataTime]:
     return out
 
 
+# Datasets whose period_end is a reporting period that has already happened (a financial statement); for others
+# (consensus estimates point at future periods) a per-entity row shows no 数据期.
+_PERIOD_DATASETS = ("company_financials",)
+
+
+def _entity_data_times(data_conn, jobs, today: str) -> tuple[set[str], dict[tuple[str, str], DataTime]]:
+    """Per (source id, entity) data time for per-entity jobs on structured sources.
+
+    2026-12-08 (ANT 14.5): the source-level time is one value shared by every ticker, so ANT — with no SEC or
+    DefeatBeta data at all — showed another ticker's 入库 time, and a ticker stuck on an old quarter was masked
+    by its neighbours. Returns the sources this store keeps per-entity series for (a job on one of them shows
+    未登记 when its entity has none) and the newest fetch time / ended period for each pair that has data."""
+    wanted: dict[str, set[str]] = defaultdict(set)
+    for job in jobs:
+        if job.entity:
+            for s in job.sources:
+                wanted[s].add(job.entity)
+    covered: set[str] = set()
+    out: dict[tuple[str, str], DataTime] = {}
+    if not wanted or not _rows(data_conn, "SELECT 1 FROM structured_observations LIMIT 1"):
+        return covered, out
+    placeholders = ",".join("?" * len(_PERIOD_DATASETS))
+    for source, entities in sorted(wanted.items()):
+        if not _rows(data_conn, "SELECT 1 FROM structured_series WHERE source_id = ? LIMIT 1", (source,)):
+            continue
+        covered.add(source)
+        ents = sorted(entities)
+        for r in _rows(data_conn,
+                       "SELECT s.entity_id AS entity, max(o.fetched_at) AS at, "
+                       f"max(CASE WHEN s.dataset_id IN ({placeholders}) AND o.period_end <= ? "
+                       "THEN o.period_end END) AS period "
+                       "FROM structured_series s JOIN structured_observations o ON o.series_id = s.series_id "
+                       f"WHERE s.source_id = ? AND s.entity_id IN ({','.join('?' * len(ents))}) "
+                       "GROUP BY s.entity_id", (*_PERIOD_DATASETS, today, source, *ents)):
+            at = parse_time(r["at"])
+            if at:
+                out[(source, r["entity"])] = DataTime("入库", at, str(r["period"] or ""))
+    return covered, out
+
+
 def source_rows(paths: DashboardPaths, now: datetime | None = None, days: int = 30) -> list[SourceRow]:
-    from ...data.refresh import load_plan
+    from ...data.refresh import PARTIAL_ROUTE_REASON, load_plan
 
     now = now or datetime.now(timezone.utc)
     plan = load_plan(paths.schedules)
@@ -253,6 +304,7 @@ def source_rows(paths: DashboardPaths, now: datetime | None = None, days: int = 
         by_job[r["job_id"]].append(r)
     with read_only(paths.data) as dc:
         times = _data_times(dc, plan.jobs)
+        covered, entity_times = _entity_data_times(dc, plan.jobs, now.date().isoformat())
 
     out = []
     for job in plan.jobs:
@@ -275,19 +327,36 @@ def source_rows(paths: DashboardPaths, now: datetime | None = None, days: int = 
                     row.consecutive_failures += 1
                 elif r["status"] in HEALTHY:
                     break
+            for r in reversed(history):
+                if r["status"] not in HEALTHY:
+                    continue                 # a failed attempt in between says nothing about the routes
+                code = r["reason_code"] or ""
+                if not code.startswith(PARTIAL_ROUTE_REASON):
+                    break
+                row.consecutive_partial += 1
+                row.failed_routes = row.failed_routes or code[len(PARTIAL_ROUTE_REASON):].replace(",", "、")
         row.last_healthy_at = parse_time((healthy.get(job.id) or {}).get("completed_at"))
         row.last_new_at = parse_time((new.get(job.id) or {}).get("completed_at"))
-        row.data_time = _job_data_time(job, times, row)
+        row.data_time = _job_data_time(job, times, row, covered, entity_times)
         row.light, row.light_reason = assess(job.enabled, job.freshness_slo_days, row.last_healthy_at, now,
-                                             row.consecutive_failures, _interval_days(job))
+                                             row.consecutive_failures, _interval_days(job),
+                                             row.consecutive_partial, row.failed_routes)
         out.append(row)
     return out
 
 
-def _job_data_time(job, times: dict[str, DataTime], row: SourceRow) -> DataTime:
-    """The newest data time of the job's sources; extraction jobs show when they last produced something."""
+def _job_data_time(job, times: dict[str, DataTime], row: SourceRow, covered: set[str] = frozenset(),
+                   entity_times: dict[tuple[str, str], DataTime] | None = None) -> DataTime:
+    """The newest data time of the job's sources; extraction jobs show when they last produced something.
+
+    A per-entity job on a structured source reads its own entity's data and never borrows the source-level
+    time of other tickers: no data for the entity is 未登记."""
     if job.domain == "derived" and job.id.startswith(_EXTRACTION_PREFIXES):
         return DataTime("产出", row.last_new_at)
+    if job.entity and covered.intersection(job.sources):
+        own = [(entity_times or {}).get((s, job.entity)) for s in job.sources if s in covered]
+        own = [t for t in own if t and t.at]
+        return max(own, key=lambda t: t.at) if own else DataTime()
     found = [times[s] for s in job.sources if s in times and times[s].at]
     if found:
         return max(found, key=lambda t: t.at)
@@ -429,6 +498,10 @@ def _pause_spans(paths: DashboardPaths) -> dict[str, list]:
             spans.append((at, None))
         elif row["action"] == "switch" and spans and spans[-1][1] is None:
             spans[-1] = (spans[-1][0], at)
+        elif row["action"] == "switch" and not spans:
+            # Before its first switch a workflow was never the Dispatcher's to run (e.g. thesis-monitor, added
+            # 2026-12-09 and waiting for its approved resume): its scheduled days are not "应跑未跑".
+            spans.append((datetime.min.replace(tzinfo=timezone.utc), at))
     return windows
 
 
@@ -466,6 +539,10 @@ def workflow_grid(paths: DashboardPaths, now: datetime | None = None, days: int 
     day_list = [ny_today - timedelta(days=i) for i in range(days - 1, -1, -1)]
     pauses, trading = _pause_spans(paths), {}
 
+    def never_owned(wid: str) -> bool:
+        """A research workflow the owner log has never mentioned was never handed to the Dispatcher (paused)."""
+        return bool(pauses) and wid not in pauses and any(w == wid and k == "research" for w, k, _c in specs)
+
     def cells_for(wid: str, cron: dict | None, events: list[tuple]):
         """events: (local day, state, run id, note[, cycle id])."""
         by_day: dict[date, Cell] = {d: Cell(d) for d in day_list}
@@ -491,7 +568,8 @@ def workflow_grid(paths: DashboardPaths, now: datetime | None = None, days: int 
                 moment = datetime(d.year, d.month, d.day, *due_at, tzinfo=tz)
                 if moment > now:
                     cell.state = "future"
-                elif any(start <= moment and (end is None or moment < end) for start, end in pauses.get(wid, [])):
+                elif never_owned(wid) or any(start <= moment and (end is None or moment < end)
+                                             for start, end in pauses.get(wid, [])):
                     cell.state = "paused"
                 elif wd <= set(range(5)) and not _is_trading_day(d, trading):
                     cell.state = "holiday"
@@ -766,3 +844,23 @@ def runs_on_day(paths: DashboardPaths, workflow_id: str, day: date, now: datetim
         r["first_missing"] = str(missing[0].get("detail", ""))[:200] if missing and isinstance(missing[0], dict) else ""
         r["scope"] = (_json(r.pop("request_json", None)) or {}).get("scope") or {}
     return runs
+
+
+# --------------------------------------------------------------------------- #
+# thesis monitor (ant-thesis-monitor 4.3)
+# --------------------------------------------------------------------------- #
+def thesis_runs(p: DashboardPaths, symbol: str | None = None, limit: int = 12) -> list[dict]:
+    """Published thesis-monitor projections, newest first (payload decoded)."""
+    sql = ("SELECT projection_id, scope_id, as_of, created_at, payload FROM task_projection_envelopes "
+           "WHERE agent_role = 'thesis_monitor' AND status = 'published'")
+    args: list = []
+    if symbol:
+        sql += " AND scope_id = ?"
+        args.append(symbol.upper())
+    sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    args.append(limit)
+    with read_only(p.ats) as conn:
+        rows = _rows(conn, sql, tuple(args))
+    for row in rows:
+        row["payload"] = _json(row.get("payload")) or {}
+    return rows

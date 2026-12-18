@@ -266,7 +266,7 @@ def dispatch_calendar_event(event: Mapping[str, Any], *,
                             config_dir: str | Path | None = None,
                             calendar_store=None) -> list[dict[str, Any]]:
     """Route a versioned released event only with caller-verified admitted materials."""
-    from .routing import resolve_event_route
+    from .routing import resolve_event_route, route_applies
     from ..data.stores.schedule_calendar import ScheduleCalendarStore
 
     route = resolve_event_route(event, materials=admitted_materials, config_dir=config_dir)
@@ -294,6 +294,9 @@ def dispatch_calendar_event(event: Mapping[str, Any], *,
     fiscal_label = str(payload.get("fiscal_label") or payload.get("reference_period") or "")
     outcomes = []
     for workflow_id in route.workflow_ids:
+        if not route_applies(workflow_id, scope, config_dir=config_dir):
+            outcomes.append({"workflow_id": workflow_id, "status": "not_applicable"})
+            continue
         mode = owner_mode(workflow_id, config_dir=config_dir, scope=scope)
         if mode == "legacy":
             _record_skipped_not_owned(workflow_id, TriggerContext(
@@ -342,7 +345,7 @@ def dispatch_planned_calendar_events(*, calendar_store=None, now: datetime | Non
                                      config_dir: str | Path | None = None) -> list[dict[str, Any]]:
     """Run allow-listed preparation workflows once inside configured lead windows."""
     from ..data.stores.schedule_calendar import ScheduleCalendarStore
-    from .routing import resolve_event_route
+    from .routing import resolve_event_route, route_applies
 
     repository = calendar_store or ScheduleCalendarStore()
     instant = now or datetime.now(timezone.utc)
@@ -415,7 +418,7 @@ def record_due_calendar_material_waits(*, calendar_store=None, now: datetime | N
     invoking an analysis task.
     """
     from ..data.stores.schedule_calendar import ScheduleCalendarStore
-    from .routing import resolve_event_route
+    from .routing import resolve_event_route, route_applies
 
     repository = calendar_store or ScheduleCalendarStore()
     instant = now or datetime.now(timezone.utc)
@@ -447,6 +450,8 @@ def record_due_calendar_material_waits(*, calendar_store=None, now: datetime | N
         waiting = []
         for workflow_id in route.workflow_ids:
             scope = _calendar_scope(event)
+            if not route_applies(workflow_id, scope, config_dir=config_dir):
+                continue
             mode = owner_mode(workflow_id, config_dir=config_dir, scope=scope)
             if mode == "legacy":
                 _record_skipped_not_owned(workflow_id, TriggerContext(
@@ -496,7 +501,7 @@ def reconcile_calendar_trigger_versions(*, calendar_store=None, now: datetime | 
                                          config_dir: str | Path | None = None) -> list[dict[str, Any]]:
     """Supersede old event triggers, including cancellations and in-flight work."""
     from ..data.stores.schedule_calendar import ScheduleCalendarStore
-    from .routing import _routes
+    from .routing import _routes, route_applies
 
     repository = calendar_store or ScheduleCalendarStore()
     rules = _routes(config_dir)
@@ -507,6 +512,8 @@ def reconcile_calendar_trigger_versions(*, calendar_store=None, now: datetime | 
             if event["event_type"] in (rule["event_type"] if isinstance(rule["event_type"], list) else [rule["event_type"]])
             for workflow_id in rule.get("workflow_ids", ())})
         for workflow_id in workflow_ids:
+            if not route_applies(workflow_id, scope, config_dir=config_dir):
+                continue
             if owner_mode(workflow_id, config_dir=config_dir, scope=scope) == "legacy":
                 continue
             changed = workflow_store_for_owner(workflow_id, config_dir=config_dir, scope=scope).supersede_event(

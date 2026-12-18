@@ -45,10 +45,36 @@ class RiskItemView(BaseModel):
     kind: str = Field(default="", description="key_person / governance / customer_concentration / regulatory_case / supply_dependency / other")
     falsifier: str = Field(min_length=1, description="Chinese: the observable development that would show the risk has materialised")
     rationale: str = Field(default="", description="Chinese: why this is a company-specific risk")
+    status: Literal["touched", "not_touched", "unknown"] = Field(
+        default="unknown", description="Seeded items only: whether the given material touches the falsifier now")
 
 
 class RiskRegisterView(BaseModel):
     items: list[RiskItemView] = Field(min_length=1, max_length=8)
+
+
+def register_seed(symbol: str) -> list[dict]:
+    """The owner's fixed risk items for `symbol` from `config/pead/<SYM>.yaml` (empty when none)."""
+    from ...config import load_pead_config
+
+    try:
+        return [item.model_dump() for item in load_pead_config(symbol).risk_register_seed]
+    except FileNotFoundError:
+        return []
+
+
+def apply_seed(view: RiskRegisterView, seed: list[dict]) -> list[dict]:
+    """Seeded registers keep the seed's keys, labels and falsifiers verbatim; the model adds only its reading
+    (status and rationale) per key. Items the model invents outside the seed are dropped (scope is the seed)."""
+    if not seed:
+        return [item.model_dump() for item in view.items]
+    reading = {item.key: item for item in view.items}
+    out = []
+    for item in seed:
+        judged = reading.get(item["key"])
+        out.append({**item, "kind": "seed", "status": judged.status if judged else "unknown",
+                    "rationale": judged.rationale if judged else "模型未判读此项"})
+    return out
 
 
 def latest_register(store, symbol: str) -> dict | None:
@@ -87,7 +113,18 @@ def recent_facts(store, symbol: str, *, now: datetime | None = None) -> tuple[li
     return facts, refs
 
 
-def register_context(symbol: str, baseline: dict, previous: dict | None, facts: list[str] | None = None) -> str:
+def register_context(symbol: str, baseline: dict, previous: dict | None, facts: list[str] | None = None,
+                     seed: list[dict] | None = None) -> str:
+    if seed:
+        fixed = "\n".join(f"- {i['key']}: {i['label']} — 证伪：{i['falsifier']}" for i in seed)
+        recent = "\n".join(f"- {fact}" for fact in facts or []) or "(none)"
+        return (f"Company: {symbol}\n\nThe owner fixed this company's risk register (keys, labels and falsifiers "
+                f"are not yours to change, add to or drop):\n{fixed}\n\n"
+                f"Current thesis narrative (may be empty):\n{baseline.get('narrative') or '(none)'}\n\n"
+                f"Facts from recent information briefs (last {RECENT_FACT_DAYS} days):\n{recent}\n\n"
+                "Return exactly these items with the same keys. For each, set `status` (touched / not_touched / "
+                "unknown) by whether the given material shows its falsifier developing, and give the reason in "
+                "`rationale`; unknown when the material says nothing about it.")
     prior = "\n".join(f"- {i.get('key')}: {i.get('label')} — 证伪：{i.get('falsifier')}"
                       for i in ((previous or {}).get("payload") or {}).get("items") or []) or "(none)"
     recent = "\n".join(f"- {fact}" for fact in facts or []) or "(none)"
@@ -108,10 +145,11 @@ def build_register(store, symbol: str, *, rate=None, refreshed_with: str = "") -
     baseline = load_baseline(store, symbol)
     previous = latest_register(store, symbol)
     facts, brief_refs = recent_facts(store, symbol)
-    context = register_context(symbol, baseline, previous, facts)
+    seed = register_seed(symbol)
+    context = register_context(symbol, baseline, previous, facts, seed=seed)
     rate = rate or (lambda ctx: run_structured(REGISTER_ROLE, RiskRegisterView, ctx, skill_slug=REGISTER_SKILL))
     view = rate(context)
-    payload = {"entity": symbol, "items": [item.model_dump() for item in view.items],
+    payload = {"entity": symbol, "items": apply_seed(view, seed), "seeded": bool(seed),
                "refreshed_with": refreshed_with or ",".join(baseline.get("baseline_refs") or []),
                "previous_ref": (previous or {}).get("projection_id", "")}
     envelope = build_envelope(
@@ -124,12 +162,59 @@ def build_register(store, symbol: str, *, rate=None, refreshed_with: str = "") -
     return envelope.projection_id
 
 
+OFF_REGISTER = "清单外"
+LINE_PREFIXES = ("thesis", "falsifier")
+
+
+class HitItemsRejected(ValueError):
+    """A material review named hit items outside the allowed vocabulary; the review is not published."""
+
+
+def _label_and_text(hit: str) -> tuple[str, str]:
+    head, sep, text = hit.replace("：", ":").partition(":")
+    return (head.strip().lower(), text.strip()) if sep else ("", "")
+
+
+def unregistered_hits(hit_items: list[str], register: dict | None, dim_keys=()) -> list[str]:
+    """Hit items outside the four accepted forms (l1-model-layer-coverage 2.5, decided 2026-12-07):
+
+    * a key of the company's current risk register;
+    * a tracked expectation dimension of its thesis baseline (the earnings scorecard keys);
+    * a thesis or falsifier line, written `thesis: …` / `falsifier: …`;
+    * an off-register risk, written `清单外：…` with an explanation.
+    """
+    keys = {str(item.get("key", "")).strip() for item in ((register or {}).get("payload") or {}).get("items") or []}
+    keys |= {str(key).strip() for key in dim_keys or ()}
+    out = []
+    for hit in hit_items:
+        text = str(hit).strip()
+        label, rest = _label_and_text(text)
+        if text in keys or (rest and (label in LINE_PREFIXES or label == OFF_REGISTER)):
+            continue
+        out.append(hit)
+    return out
+
+
+def check_hit_items(symbol: str, hit_items: list[str], register: dict | None, dim_keys=()) -> None:
+    """Reject the review when any hit item is outside the accepted forms, naming the keys that would be accepted."""
+    bad = unregistered_hits(hit_items, register, dim_keys)
+    if not bad:
+        return
+    keys = [str(item.get("key", "")) for item in ((register or {}).get("payload") or {}).get("items") or []]
+    raise HitItemsRejected(
+        f"{symbol} material review rejected: hit items {bad} are not register keys, expectation dimensions, "
+        f"'thesis: …' / 'falsifier: …' lines or '{OFF_REGISTER}：…'. Register keys: {keys or '(none)'}; "
+        f"dimensions: {list(dim_keys or []) or '(none)'}")
+
+
 # --------------------------------------------------------------------------- material review
 
 
 class MaterialReviewView(BaseModel):
     thesis_status: Literal["stable", "pressured", "falsified"]
-    hit_items: list[str] = Field(default_factory=list, description="Risk-item keys, thesis lines or falsifiers this touches")
+    hit_items: list[str] = Field(default_factory=list, description=(
+        "Each item exactly one of: a risk-register key; a tracked expectation dimension; 'thesis: <line>'; "
+        "'falsifier: <line>'; '清单外：<what and why>'. Anything else rejects the review"))
     expectation_effect: Literal["quarterly_numbers", "risk_premium", "none"]
     direction: Literal[-1, 0, 1]
     magnitude: float = Field(ge=0.0, le=3.0, description="0 none … 3 thesis-changing")
@@ -198,6 +283,7 @@ def run_material_pass(request, *, store=None, rate=None) -> dict:
     context = review_context(symbol, components, facts, baseline, register)
     rate = rate or (lambda ctx: run_structured(REVIEW_ROLE, MaterialReviewView, ctx, skill_slug=REVIEW_SKILL))
     view = rate(context)
+    check_hit_items(symbol, view.hit_items, register, baseline.get("dim_keys") or [])
     now = _now()
     confidence = min(view.confidence, NO_BASELINE_CONFIDENCE_CAP) if no_baseline else view.confidence
     review = {"entity": symbol, "event": components[0].get("cluster_key", ""), "component_refs": refs,

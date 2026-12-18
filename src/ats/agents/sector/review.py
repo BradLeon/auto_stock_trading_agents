@@ -16,6 +16,7 @@ from ...schemas.sector import (
     STANCES,
     CompanyCall,
     LayerAssessment,
+    LayerNameCall,
     LayerVerdict,
     SectorConfig,
     SectorReview,
@@ -171,6 +172,8 @@ def _run_layered(name: str, cfg, store, *, use_llm: bool, live_data: bool,
                 cycle_position=payload.get("cycle_position", ""),
                 reversal_triggers=list(payload.get("reversal_triggers", [])),
                 rationale=payload["summary"], has_claims=bool(layer.claims),
+                name_calls=[LayerNameCall(**c) for c in payload.get("name_calls") or []],
+                evidence_ranking=list(payload.get("cross_section") or []),
                 cross_section_applicable=bool(basket is not None
                                                and basket.cross_section_applicable))
             ok = True
@@ -178,6 +181,12 @@ def _run_layered(name: str, cfg, store, *, use_llm: bool, live_data: bool,
             verdict, ok = layer_review.run(cfg, layer, basket=basket, prior=prior_v,
                                            use_llm=use_llm, assessments=assessments,
                                            store=store)
+            if verdict is not None and layer.name_ranking == "evidence_readings":
+                try:
+                    verdict.evidence_ranking = list(
+                        layer_review.projection_extras(layer, verdict, assessments).get("cross_section") or [])
+                except Exception as exc:  # noqa: BLE001 - names fall back to the analyst's calls
+                    log.warning("evidence ranking unavailable for %s: %s", layer.key, exc)
         if not ok:
             failed.append(layer.key)
         else:
@@ -260,7 +269,7 @@ def _run_layered(name: str, cfg, store, *, use_llm: bool, live_data: bool,
     _publish_allocation_projection(store, name, review, budgets, projection_refs,
                                    missing_layers=[k for k, _reason in projection_missing],
                                    rotation_available=view is not None,
-                                   allocations=allocations, downgrades=downgrades)
+                                   allocations=allocations, downgrades=downgrades, cfg=cfg)
 
     if write_reports:
         # The sector report itself (行业分析-<行业>-<日期>.md). The Dispatcher path used to write only the layer reports
@@ -446,17 +455,108 @@ def _cross_section_divergence(review) -> list[dict]:
     return out
 
 
+# D5 (l1-model-layer-coverage): a member without a financial cross-section shows the layer analyst's call but is
+# NOT sized. Sizing it from `stance × layer budget` (12-08 morning) squeezed the ranked names in layers with several
+# such members (L2 MSFT 15.7% -> 7.2%); the user withdrew it the same day: a cross-section ranks relative strength,
+# it does not size every member. Names now rank only; the Chief context turns ranks + the live book into
+# rebalancing hints (D7, `agents/chief/rebalance.py`).
+NON_QUANT = "非量化"
+NO_CALL = "无判断"
+EVIDENCE = "证据读数"
+_STANDING_ORDER = {"strong": 3, "neutral": 2, "weak": 1}
+_STANDING_CN = {"strong": "强", "neutral": "中性", "weak": "弱"}
+
+
+def _evidence_ranked(v, members: list[str]) -> tuple[list[dict], list[str]]:
+    """Members ranked by the layer's cross-section claim readings (strong > neutral > weak; equal standing shares a
+    rank).  Only roster members are ranked -- they are the names a position can be taken in; a cohort peer that
+    cannot be held (OpenAI) is quoted beside each name as the comparison, not given a rank."""
+    rows = [r for r in v.evidence_ranking if r.get("standing") in _STANDING_ORDER]
+    peers = [r for r in rows if str(r.get("symbol") or "").upper() not in members]
+    mine = sorted((r for r in rows if str(r.get("symbol") or "").upper() in members),
+                  key=lambda r: -_STANDING_ORDER[r["standing"]])
+    context = "；".join(f"对照 {r['symbol']} {_STANDING_CN[r['standing']]}（{r.get('basis') or '—'}）"
+                       for r in peers)
+    out = []
+    for r in mine:
+        rank = 1 + sum(1 for other in mine if _STANDING_ORDER[other["standing"]] > _STANDING_ORDER[r["standing"]])
+        # The comparison goes first: the name entry keeps 200 characters, and a long reading reason cut it off.
+        reason = f"截面读数 {_STANDING_CN[r['standing']]}（{r.get('basis') or '—'}）：{r.get('reason') or ''}"
+        out.append({"symbol": str(r["symbol"]).upper(), "rank": rank, "ranked": len(mine),
+                    "rationale": (f"{context}。" if context else "") + reason})
+    return out, [str(r["symbol"]).upper() for r in mine]
+
+
+def _layer_names(v, rows: dict, budget: float | None, members: list[str], ranking: str = "financial"
+                 ) -> tuple[list[dict], list[str]]:
+    """Names of one layer, ranked by relative strength and NOT sized (D5 revised 12-08).
+
+    Cross-section names (data_ok rows) are ranked 1..n by the basket's composite rank, with their quant rank; a
+    member without a row appears as 非量化 with the analyst's call, or as 无判断 with a gap line. No name carries a
+    weight: how much to hold is the Chief's call inside the layer cap and the risk rules. `budget` is unused and
+    kept for the call signature.
+    """
+    calls = {c.symbol: c for c in v.name_calls}
+    picked, gaps = [], []
+
+    def entry(sym, *, view="", rationale="", subgroup="", self_reported_only=None, basis="", rank=None,
+              ranked=None, quant_rank=None):
+        return {"symbol": sym, "layer": v.layer_key, "subgroup": subgroup, "view": view, "weight": None,
+                "rationale": rationale[:200], "self_reported_only": self_reported_only, "basis": basis,
+                "rank": rank, "ranked": ranked, "quant_rank": quant_rank}
+
+    if ranking == "evidence_readings":
+        # L1 (12-08): members are ranked by the cross-section claim readings, not by financials.
+        ranked, _ = _evidence_ranked(v, members)
+        for item in ranked:
+            c = calls.get(item["symbol"])
+            picked.append(entry(item["symbol"], view=c.stance if c else "", rationale=item["rationale"],
+                                subgroup=c.subgroup if c else "", basis=EVIDENCE,
+                                self_reported_only=c.self_reported_only if c else None,
+                                rank=item["rank"], ranked=item["ranked"]))
+        for sym in members:
+            if not any(n["symbol"] == sym for n in picked):
+                gaps.append(f"{sym} 本期在层截面命题上没有可用读数，层内无排名")
+        rows = {}
+    quant = sorted((r for r in rows.values() if r.data_ok), key=lambda r: (r.rank or 10**6, r.symbol))
+    for i, row in enumerate(quant, start=1):
+        c = calls.get(row.symbol)
+        picked.append(entry(row.symbol, view=c.stance if c else "", rationale=(c.rationale if c else row.rationale) or "",
+                            subgroup=(c.subgroup if c and c.subgroup else row.subgroup),
+                            self_reported_only=c.self_reported_only if c else None, basis="quant",
+                            rank=i, ranked=len(quant), quant_rank=row.quant_rank or None))
+    for sym in [*members, *[c for c in calls if c not in members]]:
+        if any(n["symbol"] == sym for n in picked):
+            continue
+        c = calls.get(sym)
+        if c is not None:
+            # A member without a row shows the analyst's call; a call on a name outside the roster (a cohort peer
+            # ranked in its own layer) is shown without a basis.
+            picked.append(entry(sym, view=c.stance, rationale=c.rationale or "", subgroup=c.subgroup,
+                                self_reported_only=c.self_reported_only, basis=NON_QUANT if sym in members else ""))
+        else:
+            picked.append(entry(sym, basis=NO_CALL))
+            if ranking != "evidence_readings":
+                gaps.append(f"{sym} 没有财务截面，层分析师也没有给出判断，层内无排名")
+    # Every ranked name and roster member shows (the hints need the full ranking); calls on names outside the
+    # roster are context only and capped at five per layer for prompt readability.
+    outside = [n for n in picked if n["basis"] == ""]
+    return [n for n in picked if n["basis"] != ""] + outside[:5], gaps
+
+
 def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), rotation_available=None,
-                      allocations=None, downgrades=None) -> dict:
+                      allocations=None, downgrades=None, members=None, splits=None, rankings=None) -> dict:
     """ARCHITECTURE §7.3: the three-level allocation (sector -> layer -> name) with its fact references.
 
     Everything here already exists in the review (layer verdicts, per-layer budgets, baskets, name calls);
     until 2026-10-17 only the sector-level stance reached the projection, so the Chief could not see layers or
-    names. Lists are capped (5 names per layer) to keep the projection readable inside the Chief's prompt.
+    names. `members` {layer: [symbol]} lets a member with no cross-section row still appear (D5); `splits`
+    {symbol: {layer: fraction}} marks multi-layer names with their layer fraction (D4; no holding cap since 12-08).
     """
     from ...schemas.sector import allocation_for_status
 
     baskets = {b.layer_key: b for b in review.baskets}
+    splits = splits or {}
     layers, names = [], []
     for v in review.layer_verdicts:
         gaps = []
@@ -468,34 +568,20 @@ def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), ro
         allocation = allocation_for_status(v.layer_status)
         if reasons and (allocations or {}).get(v.layer_key):
             allocation = allocations[v.layer_key]          # lowered by the layer's down-only advice
-        layers.append({"layer": v.layer_key, "status": v.layer_status,
-                       "allocation": allocation, "downgrade_reasons": reasons,
-                       "budget": (None if budgets.get(v.layer_key) is None
-                                  else max(0.0, min(1.0, float(budgets[v.layer_key])))),
-                       "confidence": v.confidence, "cycle_position": v.cycle_position,
-                       "projection_ref": projection_refs.get(v.layer_key, ""), "gaps": gaps})
+        budget = (None if budgets.get(v.layer_key) is None
+                  else max(0.0, min(1.0, float(budgets[v.layer_key]))))
         rows = {r.symbol: r for r in (baskets[v.layer_key].rows if v.layer_key in baskets else [])}
-        picked = []
-        for c in v.name_calls:
-            row = rows.get(c.symbol)
-            picked.append({"symbol": c.symbol, "layer": v.layer_key, "subgroup": c.subgroup or (row.subgroup if row else ""),
-                           "view": c.stance, "weight": (None if row is None or not row.data_ok
-                                                        else max(0.0, min(1.0, float(row.weight)))),
-                           "rationale": (c.rationale or "")[:200], "self_reported_only": c.self_reported_only,
-                           "_rank": row.rank if row else 10**6})
-        if not picked:
-            # No analyst name calls (the Dispatcher path builds layer verdicts from projections, which carry
-            # none): fall back to the cross-section basket itself — rank, weight and the structure analyst's note.
-            for sym, row in rows.items():
-                if row.data_ok:
-                    picked.append({"symbol": sym, "layer": v.layer_key, "subgroup": row.subgroup, "view": "",
-                                   "weight": max(0.0, min(1.0, float(row.weight))),
-                                   "rationale": (row.rationale or "")[:200], "self_reported_only": None,
-                                   "_rank": row.rank})
-        picked.sort(key=lambda n: n["_rank"])
-        for n in picked[:5]:
-            n.pop("_rank")
-            names.append(n)
+        picked, name_gaps = _layer_names(v, rows, budget, list((members or {}).get(v.layer_key) or []),
+                                         (rankings or {}).get(v.layer_key, "financial"))
+        for n in picked:
+            fraction = splits.get(n["symbol"], {}).get(v.layer_key)
+            if fraction is not None:
+                n["layer_fraction"] = fraction
+        names.extend(picked)
+        layers.append({"layer": v.layer_key, "status": v.layer_status,
+                       "allocation": allocation, "downgrade_reasons": reasons, "budget": budget,
+                       "confidence": v.confidence, "cycle_position": v.cycle_position,
+                       "projection_ref": projection_refs.get(v.layer_key, ""), "gaps": gaps + name_gaps})
     out = {"layers": layers, "names": names, "fact_refs": sorted(projection_refs.values())[:20],
            "cross_section_divergence": _cross_section_divergence(review),
            "rotation_advice": (review.rotation_advice or "").strip()[:400],
@@ -505,11 +591,31 @@ def allocation_extras(review, budgets, projection_refs, *, missing_layers=(), ro
     return out
 
 
+def _layer_members_and_splits(cfg) -> tuple[dict, dict]:
+    """{layer: roster symbols} and {symbol: {layer: fraction}} for the layers this sector reviews (D4/D5)."""
+    from ...config import load_instrument_risk_registry
+
+    members = {ly.key: [t.symbol.upper() for t in ly.tickers] for ly in cfg.layers}
+    keys = set(members)
+    registry = load_instrument_risk_registry()
+    splits = {sym.upper(): dict(meta.layer_split) for sym, meta in registry.instruments.items()
+              if meta.layer_split and set(meta.layer_split) <= keys}
+    return members, splits
+
+
 def _publish_allocation_projection(store, name, review, budgets, projection_refs, *,
                                    missing_layers=(), rotation_available=None,
-                                   allocations=None, downgrades=None) -> str | None:
+                                   allocations=None, downgrades=None, cfg=None) -> str | None:
     """把本轮配置结论发布为 `sector_allocation` 投影（3.7）。Best-effort。"""
     from ...agent.task_projection import ProjectionScope, build_envelope
+
+    members, splits, rankings = {}, {}, {}
+    if cfg is not None:
+        rankings = {ly.key: ly.name_ranking for ly in cfg.layers}
+        try:
+            members, splits = _layer_members_and_splits(cfg)
+        except Exception as exc:  # noqa: BLE001 - names without D4/D5 extras beat no allocation at all
+            log.warning("sector %s: layer members / splits unavailable: %s", name, exc)
 
     save = getattr(store, "save_task_projection_envelope", None)
     if save is None:
@@ -529,7 +635,8 @@ def _publish_allocation_projection(store, name, review, budgets, projection_refs
                      "rationale": rationale, "drivers": drivers,
                      **allocation_extras(review, budgets, projection_refs, missing_layers=missing_layers,
                                          rotation_available=rotation_available,
-                                         allocations=allocations, downgrades=downgrades)},
+                                         allocations=allocations, downgrades=downgrades,
+                                         members=members, splits=splits, rankings=rankings)},
             scope=ProjectionScope(kind="sector", id=name),
             as_of=review.as_of.isoformat(timespec="seconds"),
             input_refs=sorted(projection_refs.values()))

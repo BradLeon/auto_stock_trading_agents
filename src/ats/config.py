@@ -60,6 +60,7 @@ class Secrets(BaseSettings):
     finnhub_api_key: str = ""
     fmp_api_key: str = ""          # FinancialModelingPrep — earnings-call transcripts
     tavily_api_key: str = ""
+    artificial_analysis_api_key: str = ""  # official Data API; free tier gives headline indices
     gmail_address: str = ""            # newsletter inbox (IMAP enabled, 2FA + app password)
     gmail_app_password: str = ""       # https://myaccount.google.com/apppasswords
     gmail_imap_host: str = "imap.gmail.com"
@@ -296,7 +297,10 @@ def load_entities() -> dict:
 def _alias_index() -> dict[str, str]:
     idx: dict[str, str] = {}
     for canonical, meta in load_entities().items():
-        idx[canonical.upper()] = canonical
+        # An ambiguous code (ANT: also the English word and Ant Group) must not fold free text: "Ant" stays "Ant".
+        # The code still resolves to itself because an unknown symbol passes through unchanged.
+        if not (meta or {}).get("code_ambiguous"):
+            idx[canonical.upper()] = canonical
         for alias in (meta or {}).get("aliases", []) or []:
             idx[str(alias).upper()] = canonical
     return idx
@@ -333,6 +337,18 @@ def canonical_entity(symbol: str) -> str:
                 return idx[cand]
         return ticker            # unregistered, but at least stable across phrasings
     return symbol
+
+
+def ledger_entity(symbol: str) -> str:
+    """The name the evidence ledger records a security under.
+
+    A company may be traded under a code that is a poor evidence identity (ANT is also an ordinary word and reads
+    like Ant Group), so the registry can declare `evidence_entity`. Only such declared companies are renamed; every
+    other symbol passes through exactly as given. Callers pass identities they trust to mean this company -- free text
+    from a model goes through `canonical_entity` first, which never folds an ambiguous bare code.
+    """
+    meta = load_entities().get(canonical_entity(symbol)) or {}
+    return meta.get("evidence_entity") or symbol
 
 
 def entity_meta(symbol: str) -> dict:
@@ -434,6 +450,43 @@ def load_pead_config(symbol: str):
     if not merged.get("signal_chain"):
         merged["signal_chain"] = _derive_signal_chain(symbol.upper())
     return PeadConfig.model_validate(merged)
+
+
+def thesis_symbols() -> list[str]:
+    """Symbols with a holding-thesis monitor config (`config/thesis/<SYM>.yaml`)."""
+    folder = _config_dir() / "thesis"
+    return sorted(p.stem.upper() for p in folder.glob("*.yaml")) if folder.is_dir() else []
+
+
+def load_thesis_config(symbol: str):
+    """config/thesis/<SYM>.yaml -> ThesisConfig (change `ant-thesis-monitor` 1.1).
+
+    Validation is strict: an unknown deterioration shape or series, or a rule naming a missing indicator, raises.
+    """
+    from .schemas.thesis import ThesisConfig
+
+    path = _config_dir() / "thesis" / f"{symbol.upper()}.yaml"
+    if not path.exists():
+        raise FileNotFoundError(f"没有持仓论点监测配置：{path}")
+    raw = _load_yaml(path)
+    config = ThesisConfig.model_validate({**raw, "symbol": symbol.upper()})
+    if config.tiers is not None:
+        _check_tiers_within_layer_cap(config)
+    return config
+
+
+def _check_tiers_within_layer_cap(config) -> None:
+    """No tier may exceed the static cap of the symbol's layer (risk.yaml); a breach fails the load (D3)."""
+    raw = _load_risk_yaml()
+    meta = (raw.get("instruments") or {}).get(config.symbol) or {}
+    layer = meta.get("layer_key") or ""
+    caps = {key: float(spec.get("weight_cap", 0)) for sector in (raw.get("sector_layer_caps") or {}).values()
+            for key, spec in (sector or {}).items() if isinstance(spec, dict)}
+    if not layer or layer not in caps:
+        raise ValueError(f"{config.symbol} tiers: no single layer with a static cap in risk.yaml "
+                         f"(instruments.{config.symbol}.layer_key = {layer!r})")
+    if over := [f"{name} {weight:.1%}" for name, weight in config.tiers.items() if weight > caps[layer] + 1e-9]:
+        raise ValueError(f"{config.symbol} tiers exceed the {layer} static cap {caps[layer]:.0%}: {', '.join(over)}")
 
 
 def _derive_signal_chain(symbol: str) -> list[dict]:
@@ -629,7 +682,15 @@ def load_instrument_risk_registry():
     from .schemas.instruments import InstrumentRiskRegistry
 
     raw = _load_risk_yaml()
-    return InstrumentRiskRegistry.model_validate({"instruments": raw.get("instruments", {})})
+    registry = InstrumentRiskRegistry.model_validate({"instruments": raw.get("instruments", {})})
+    split_keys = {key for meta in registry.instruments.values() for key in meta.layer_split}
+    if split_keys:
+        # A misspelt layer would otherwise drop that share of exposure out of every layer cap.
+        known = {layer.key for name in (raw.get("sector_layer_caps") or {"ai_hardware": {}})
+                 for layer in load_sector_config(name).layers}
+        if unknown := sorted(split_keys - known):
+            raise ValueError(f"risk.yaml instruments layer_split names unknown layers: {unknown}")
+    return registry
 
 
 def load_risk_policy():
@@ -640,6 +701,7 @@ def load_risk_policy():
     return RiskPolicy.model_validate({
         "option_survival": raw.get("option_survival", {}),
         "directive": raw.get("directive", {}),
+        "event_windows": raw.get("event_windows", {}),
     })
 
 

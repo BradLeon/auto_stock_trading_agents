@@ -98,6 +98,43 @@ def test_source_rows_three_clocks_and_no_change_counts_as_healthy(var):
     assert news.light_reason == "连续失败 2 次"
     assert (news.data_time.kind, news.data_time.at.astimezone(timezone.utc).date().isoformat()) == ("采集", "2026-11-16")
     assert news.history[-1] == ("2026-11-18", "failed")
+
+
+def test_per_entity_structured_job_reads_its_own_entity_data_time(var):
+    """2026-12-08 (ANT 14.5): every SEC ticker showed the same source-level 入库 time, ANT included though it has
+    no SEC data. A per-entity row reads its own entity; none is 未登记, never a neighbour's time."""
+    data = _db(var / "data.sqlite", """
+        CREATE TABLE structured_ingestion_runs (source_id TEXT, dataset_id TEXT, completed_at TEXT, accepted INTEGER);
+        CREATE TABLE structured_series (series_id TEXT, source_id TEXT, dataset_id TEXT, entity_id TEXT);
+        CREATE TABLE structured_observations (observation_id TEXT, series_id TEXT, period_end TEXT, fetched_at TEXT);""")
+    data.execute("INSERT INTO structured_ingestion_runs VALUES ('sec_companyfacts','company_financials',"
+                 "'2026-11-16T09:21:18+00:00', 3)")
+    data.executemany("INSERT INTO structured_series VALUES (?,?,?,?)", [
+        ("s_nvda", "sec_companyfacts", "company_financials", "NVDA"),
+        ("s_goog", "sec_companyfacts", "company_financials", "GOOG"),
+        ("c_goog", "yfinance_consensus", "market_consensus", "GOOG"),
+    ])
+    data.executemany("INSERT INTO structured_observations VALUES (?,?,?,?)", [
+        ("o1", "s_nvda", "2026-07-31", "2026-08-28T03:00:00+00:00"),
+        ("o2", "s_nvda", "2026-10-31", "2026-11-16T09:21:00+00:00"),
+        ("o3", "s_goog", "2026-09-30", "2026-10-30T07:12:58+00:00"),
+        ("o4", "s_goog", "2027-12-31", "2026-10-30T07:12:58+00:00"),    # a period not yet ended is not 数据期
+        ("o5", "c_goog", "2026-09-30", "2026-11-18T07:00:00+00:00"),
+    ])
+    data.commit()
+    by_id = {r.job_id: r for r in queries.source_rows(_paths(var), NOW)}
+    nvda = by_id["company_financials_sec_daily.NVDA"].data_time
+    assert (nvda.kind, nvda.at.date().isoformat(), nvda.period) == ("入库", "2026-11-16", "2026-10-31")
+    goog = by_id["company_financials_sec_daily.GOOG"].data_time
+    assert (goog.kind, goog.at.date().isoformat(), goog.period) == ("入库", "2026-10-30", "2026-09-30")
+    ant = by_id["company_financials_sec_daily.ANT"].data_time
+    assert ant.at is None and not ant.period
+    assert "未登记" in pages._data_time(ant, NOW)
+    consensus = by_id["consensus_daily.GOOG"].data_time          # estimates point at future periods: no 数据期
+    assert (consensus.at.date().isoformat(), consensus.period) == ("2026-11-18", "")
+    assert by_id["consensus_daily.NVDA"].data_time.at is None
+    # a structured source this store keeps no series for keeps the source-level time
+    assert by_id["company_financials_weekly.NVDA"].data_time.at is None
     # a job with no runs in the window and no healthy run at all is red, never silently green
     assert by_id["tw_ic_exports_monthly"].light == "red"
     groups = {g.group: g for g in queries.source_groups(list(by_id.values()))}
@@ -152,6 +189,33 @@ def test_grid_marks_missed_paused_and_holiday(var, tmp_path):
     runs = queries.runs_on_day(paths, "technical-review",
                                datetime(2026, 11, 18).date(), NOW)
     assert [r["run_id"] for r in runs] == ["r1", "r2"]
+
+
+def test_grid_a_workflow_before_its_first_switch_is_paused_not_missed(var, tmp_path):
+    """ant-thesis-monitor 5.2: a weekly workflow waiting for its approved resume is not "应跑未跑"; once handed to
+    the Dispatcher, a skipped Saturday is."""
+    _db(var / "ats.sqlite", """
+        CREATE TABLE workflow_runs (run_id TEXT, request_json TEXT, status TEXT, started_at TEXT, created_at TEXT,
+          ended_at TEXT, result_json TEXT);
+        CREATE TABLE decision_cycles (cycle_id TEXT, status TEXT, created_at TEXT, research_snapshot TEXT);""").commit()
+    disp = _db(var / "phase_f_dispatch.sqlite", """
+        CREATE TABLE schedule_runtime_claims (workflow TEXT, status TEXT, identity TEXT, updated_at TEXT);
+        CREATE TABLE schedule_owner_log (seq INTEGER, workflow TEXT, action TEXT, at TEXT);""")
+    disp.execute("INSERT INTO schedule_owner_log VALUES (1, 'technical-review', 'switch', '2026-11-12T00:00:00+00:00')")
+    disp.commit()
+    cfg = tmp_path / "wf"
+    cfg.mkdir()
+    (cfg / "research_schedules.yaml").write_text(
+        "version: '1'\nworkflows:\n  thesis-monitor:\n    enabled: true\n"
+        "    cron: {day_of_week: sat, hour: 11, minute: 0, timezone: Asia/Taipei}\n"
+        "  technical-review:\n    enabled: true\n"
+        "    cron: {day_of_week: sat, hour: 11, minute: 0, timezone: Asia/Taipei}\n", encoding="utf-8")
+    (cfg / "trade_schedules.yaml").write_text("version: '1'\nworkflows: {}\n", encoding="utf-8")
+    _days, rows = queries.workflow_grid(_paths(var, cfg), NOW, days=14)
+    by = {r.workflow_id: {c.day.isoformat(): c.state for c in r.cells} for r in rows}
+    assert by["thesis-monitor"]["2026-11-14"] == "paused"          # never handed to the Dispatcher
+    assert by["technical-review"]["2026-11-07"] == "paused"        # before its first switch (11-12)
+    assert by["technical-review"]["2026-11-14"] == "missed"        # owned since 11-12, Saturday skipped
 
 
 # --------------------------------------------------------------------------- #

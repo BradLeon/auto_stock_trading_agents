@@ -22,6 +22,7 @@ from ..schemas.risk import (
     Breach,
     CashEquivalent,
     Cluster,
+    ProxyUse,
     EconomicExposure,
     EventRisk,
     ExpiryFundingBucket,
@@ -386,6 +387,29 @@ def _build_directive(r: RiskReview, rc, policy, net_liq: float) -> RiskDirective
         reasons=[b.action for b in r.breaches] + [c.action for c in r.cautions])
 
 
+def review_day():
+    """The trading day a review judges, in New York (lock-ups release at 6:00 ET)."""
+    from zoneinfo import ZoneInfo
+
+    return _now().astimezone(ZoneInfo("America/New_York")).date()
+
+
+def event_window_status(policy, registry, day=None) -> list:
+    """Registered windows as of `day`, per entity: every active one, then the next one ahead."""
+    from ..schemas.risk import EventWindowStatus
+
+    day = day or review_day()
+    out = []
+    for symbol, windows in sorted((policy.event_windows or {}).items()):
+        entity = registry.resolve(symbol).economic_entity
+        active = [w for w in windows.lockups if w.covers(day)]
+        ahead = sorted((w for w in windows.lockups if w.start > day), key=lambda w: w.start)
+        for w, is_active in [(w, True) for w in active] + ([(ahead[0], False)] if ahead else []):
+            out.append(EventWindowStatus(entity=entity, date=w.date, start=w.start, end=w.end,
+                                         active=is_active, note=w.note))
+    return out
+
+
 def assess(portfolio: PortfolioSnapshot, *, sector: str = "ai_hardware",
            event_data: dict[str, dict] | None = None) -> RiskReview:
     """event_data: {symbol: {expected_move_pct, ...}} for held names near earnings."""
@@ -452,7 +476,7 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
     option_w: dict[str, float] = {}
     risk_symbols: dict[str, str] = {}
     layer_symbols: dict[str, str] = {}
-    layer_keys: dict[str, str] = {}      # explicit instrument->layer override
+    layer_metas: dict = {}               # entity -> resolved instrument (explicit key / split / roster symbol)
     members: dict[str, set[str]] = {}
     disp: dict[str, str] = {}
     for p in equities:
@@ -462,8 +486,8 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
         equity_w[s] = equity_w.get(s, 0.0) + risk_wt[p.symbol] * meta.exposure_multiplier
         risk_symbols[s] = meta.risk_symbol
         layer_symbols[s] = meta.layer_symbol
-        if meta.layer_key:
-            layer_keys[s] = meta.layer_key
+        if meta.layer_key or meta.layer_split or s not in layer_metas:
+            layer_metas[s] = meta
         members.setdefault(s, set()).add(p.symbol)
         disp[s] = meta.label
         if p.beta is not None:
@@ -476,8 +500,8 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
         meta = registry.resolve(o.underlying)
         risk_symbols[s] = meta.risk_symbol
         layer_symbols[s] = meta.layer_symbol
-        if meta.layer_key:
-            layer_keys[s] = meta.layer_key
+        if meta.layer_key or meta.layer_split or s not in layer_metas:
+            layer_metas[s] = meta
         members.setdefault(s, set()).add(o.symbol)
         disp[s] = meta.label
     for p in option_positions:            # underlying betas for option-only names
@@ -489,6 +513,26 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
     net_w: dict[str, float] = {}
     for s in set(equity_w) | set(option_w):
         net_w[s] = equity_w.get(s, 0.0) + option_w.get(s, 0.0)
+
+    # Declared proxies for short-history names (ant-decision-integration D5): beta now, cluster below.
+    proxy_of = {s: registry.resolve(s).proxy for s in net_w}
+    proxy_of = {s: p for s, p in proxy_of.items() if p is not None}
+    proxy_beta: dict[str, float] = {}
+    if proxy_of:
+        bars = _prices(sorted(risk_symbols[s] for s in proxy_of))
+        for s, proxy in sorted(proxy_of.items()):
+            n = len(bars.get(risk_symbols[s]) or [])
+            if beta_map.get(s) is not None:
+                r.proxies.append(ProxyUse(entity=s, kind="beta", applied=False, value=f"{proxy.beta:g}",
+                                          detail=f"已有 beta 读数 {beta_map[s]:.2f}，不用代理值"))
+            elif n < proxy.until_bars:
+                beta_map[s] = proxy_beta[s] = proxy.beta
+                r.proxies.append(ProxyUse(entity=s, kind="beta", applied=True, value=f"{proxy.beta:g}",
+                                          detail=f"只有 {n} 根日线（< {proxy.until_bars}），没有 beta 读数，用代理值"))
+            else:
+                r.proxies.append(ProxyUse(entity=s, kind="beta", applied=False, value=f"{proxy.beta:g}",
+                                          detail=f"已有 {n} 根日线（≥ {proxy.until_bars}），代理值停用；"
+                                                 "beta 仍无读数，按 1.0 计（无覆盖）"))
 
     economic_by_entity: dict[str, EconomicExposure] = {}
     underlying_by_entity: dict[str, UnderlyingExposure] = {}
@@ -544,28 +588,37 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
         layer_caps = effective_caps(scfg, get_store())
         caps = {k: v.effective for k, v in layer_caps.items()}
         layer_w: dict[str, float] = {}
+        def _mapping(meta) -> tuple[str, str, dict[str, float]]:
+            pairs = meta.layers(scfg.layer_of)
+            if not pairs:
+                return "", "未分层", {}
+            if len(pairs) == 1 and not meta.layer_split:
+                return pairs[0][0], labels.get(pairs[0][0], "未分层"), {}
+            return ("+".join(k for k, _ in pairs),
+                    " / ".join(f"{labels.get(k, k)} {f:.0%}" for k, f in pairs), dict(pairs))
+
         for p in equities:
             meta = registry.resolve(p.symbol)
-            lk = meta.layer_key or scfg.layer_of(meta.layer_symbol)
+            key, label, split = _mapping(meta)
             r.symbol_layers.append(SymbolLayer(
-                symbol=p.symbol, layer=lk or "", label=labels.get(lk, "未分层") if lk else "未分层",
+                symbol=p.symbol, layer=key, label=label,
                 weight=round(risk_wt[p.symbol] * meta.exposure_multiplier, 4),
-                sec_type=p.sec_type or "STK"))
+                sec_type=p.sec_type or "STK", split=split))
         for o in r.option_risks:
             meta = registry.resolve(o.underlying)
-            lk = meta.layer_key or scfg.layer_of(meta.layer_symbol)
+            key, label, split = _mapping(meta)
             dw = ((o.delta_notional / net_liq) * meta.exposure_multiplier) if net_liq else 0.0
             r.symbol_layers.append(SymbolLayer(
-                symbol=f"{o.underlying}[{o.strategy or o.right}]", layer=lk or "",
-                label=labels.get(lk, "未分层") if lk else "未分层",
-                weight=round(dw, 4), sec_type="OPT"))
-        # per-underlying NET delta weight drives the layer cap (hedges net off within a layer)
+                symbol=f"{o.underlying}[{o.strategy or o.right}]", layer=key, label=label,
+                weight=round(dw, 4), sec_type="OPT", split=split))
+        # per-underlying NET delta weight drives the layer cap (hedges net off within a layer);
+        # a split instrument contributes its fraction to each of its layers
         for s, w in net_w.items():
-            lk = layer_keys.get(s) or scfg.layer_of(layer_symbols[s])
-            if lk:
-                layer_w[lk] = layer_w.get(lk, 0.0) + w
-            underlying_by_entity[s].layer = lk or ""
-            economic_by_entity[s].layer = lk or ""
+            pairs = layer_metas[s].layers(scfg.layer_of)
+            for lk, fraction in pairs:
+                layer_w[lk] = layer_w.get(lk, 0.0) + w * fraction
+            underlying_by_entity[s].layer = "+".join(k for k, _ in pairs)
+            economic_by_entity[s].layer = "+".join(k for k, _ in pairs)
         # 有效上限 = 静态 `weight_cap` × 行业分析师最新配置结论的使用率（只下调，见 risk/layer_budget.py）。
         # 2026-11-06 起 breach 读它；此前只读静态值，理由是「低配会把满仓但合规的层判成超限、
         # 触发不必要的减仓」。层级破限的处置只是**禁止往该层加新买单**、从不强制卖出（强制减仓只来自
@@ -613,7 +666,22 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
             cluster_weights[rs] = cluster_weights.get(rs, 0.0) + abs(w)
     if len(cluster_weights) >= 2:
         prices = _prices(list(cluster_weights))
-        for c in correlation.clusters(cluster_weights, prices, rc.cluster_corr_threshold):
+        stand_ins = {risk_symbols[s]: [registry.resolve(t).risk_symbol for t in p.cluster_with]
+                     for s, p in proxy_of.items()}
+        correlated = correlation.correlated_symbols(prices) if stand_ins else set()
+        for s, p in sorted(proxy_of.items()):
+            rs = risk_symbols[s]
+            if rs in correlated:
+                r.proxies.append(ProxyUse(entity=s, kind="cluster", applied=False,
+                                          detail="相关性已可计算，按计算值归簇，代理簇停用"))
+                continue
+            target = next((t for t in stand_ins[rs] if t in cluster_weights and t != rs), None)
+            r.proxies.append(ProxyUse(
+                entity=s, kind="cluster", applied=bool(target), value=target or "",
+                detail=(f"重叠收益日不足 20，按代理并入 {target} 所在的簇" if target
+                        else f"重叠收益日不足 20，代理簇成员（{'、'.join(p.cluster_with)}）都未持有，单独成簇")))
+        for c in correlation.clusters(cluster_weights, prices, rc.cluster_corr_threshold,
+                                      proxies=stand_ins):
             if len(c["members"]) > 1:
                 r.clusters.append(Cluster(**c))
         if r.clusters:
@@ -664,10 +732,10 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
     stress_equities = []
     for p in equities:
         meta = registry.resolve(p.symbol)
-        stress_equities.append(p.model_copy(update={
-            "symbol": meta.risk_symbol,
-            "weight": risk_wt[p.symbol] * meta.exposure_multiplier,
-        }))
+        update = {"symbol": meta.risk_symbol, "weight": risk_wt[p.symbol] * meta.exposure_multiplier}
+        if p.beta is None and meta.economic_entity in proxy_beta:
+            update["beta"] = proxy_beta[meta.economic_entity]
+        stress_equities.append(p.model_copy(update=update))
     eq_portfolio = portfolio.model_copy(update={"positions": stress_equities})
     r.stress = [StressResult(**s) for s in stress.run(
         eq_portfolio, market_shocks=rc.stress_market_shocks, top_cluster=top_cluster_members,
@@ -678,6 +746,8 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
     if worst <= -rc.max_stress_loss_pct * 100:
         r.breaches.append(Breach(layer="L5-压测", limit=f"≥-{rc.max_stress_loss_pct:.0%}",
                                  actual=f"{worst}%", action="block 加重受冲击敞口的新买单"))
+
+    r.event_windows = event_window_status(risk_policy, registry)
 
     # L6 — earnings-event risk: equities (linear) + options (BSM ±EM reval, worse side)
     for p in equities:

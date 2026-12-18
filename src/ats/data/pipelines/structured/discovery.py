@@ -157,6 +157,12 @@ def discover_source(repository, source_id: str, *, catalog: StructuredCatalog | 
             "_runtime_payloads": transient_payloads}
 
 
+# Discovery outcomes that mean a source gave nothing usable this time.
+FAILED_DISCOVERY_STATUSES = frozenset({
+    "unreachable", "validation_failed", "methodology_break", "methodology_drift",
+    "export_unreadable", "access_required", "source_conflict"})
+
+
 def release_check(repository, *, group: str = "", source_ids: list[str] | None = None,
                   ingest_new: bool = False, force: bool = False,
                   dataset_id: str = "", catalog: StructuredCatalog | None = None) -> dict:
@@ -219,9 +225,7 @@ def release_check(repository, *, group: str = "", source_ids: list[str] | None =
             outcomes.append({"source_id": source_id, "dataset_id": selected_dataset,
                              "status": "validation_failed",
                              "diagnostics": {"error": f"{type(exc).__name__}:{exc}"}})
-    failed = [item for item in outcomes if item["status"] in {
-        "unreachable", "validation_failed", "methodology_break", "methodology_drift",
-        "export_unreadable", "access_required", "source_conflict"}]
+    failed = [item for item in outcomes if item["status"] in FAILED_DISCOVERY_STATUSES]
     partial = [item for item in outcomes if item["status"] == DiscoveryStatus.PARTIAL.value
                or (item.get("ingestion") or {}).get("status") == "partial"]
     updated = [item for item in outcomes if item["status"] == "new_release"]

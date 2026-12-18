@@ -247,6 +247,11 @@ class _Store:
         self.saved.append(envelope)
         return envelope.projection_id
 
+    def task_projection_envelopes(self, **_kwargs):
+        # The event-aware review (event-impact-routing) reads information briefs and its own last round;
+        # these tests are about publication, so there are none.
+        return []
+
 
 def test_successful_review_publishes_a_layer_projection(monkeypatch):
     layer = _layer(claims=[{"id": "c1", "kind": "common", "statement": "x",

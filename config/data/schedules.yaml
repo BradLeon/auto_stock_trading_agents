@@ -7,6 +7,9 @@ controller:
   ledger: var/data_refresh.sqlite
   misfire_grace_hours: 24
   max_run_seconds: 1800
+  # 2026-11-26: after a window's ordinary retries fail, try it again every hour, up to 6 more runs (still inside
+  # misfire_grace_hours). Source jobs only: derived jobs call the model and are not re-run on a timer.
+  catch_up: {domains: [structured, unstructured], attempts: 6, interval_seconds: 3600}
   # Fail closed during controller rollout. Enable each validated job explicitly.
   default_enabled: false
 structured:
@@ -100,6 +103,69 @@ structured:
         attempts: 2
         backoff_seconds: [300, 1800]
       semantics: irregular commit-pinned releases; discovery reads repository metadata only, CSVs are downloaded once per new complete release
+    epoch_capabilities_index_p7d_ingest:
+      enabled: true
+      source: epoch_capabilities_index
+      datasets: [epoch_capabilities_index_models]
+      schedule: every_7_days
+      interval_days: 7
+      anchor_date: 2026-10-02
+      at: "07:40"
+      timezone: UTC
+      command: ats data ingest --source epoch_capabilities_index --dataset epoch_capabilities_index_models
+      concurrency: 1
+      retry:
+        attempts: 3
+        backoff_seconds: [60, 300, 1800]
+      freshness_slo_days: 10
+      semantics: one dated snapshot of every listed model; recalibrated anchors fail closed
+    artificial_analysis_indices_p7d_ingest:
+      enabled: true
+      source: artificial_analysis_indices
+      datasets: [artificial_analysis_model_indices]
+      schedule: every_7_days
+      interval_days: 7
+      anchor_date: 2026-10-02
+      at: "07:50"
+      timezone: UTC
+      command: ats data ingest --source artificial_analysis_indices --dataset artificial_analysis_model_indices
+      concurrency: 1
+      retry:
+        attempts: 3
+        backoff_seconds: [60, 300, 1800]
+      freshness_slo_days: 10
+      semantics: one dated snapshot of the free model list; a new index major version fails closed
+    getdeploying_gpu_prices_weekly_ingest:
+      enabled: true
+      source: getdeploying_gpu_prices
+      datasets: [gpu_rental_price_weekly]
+      schedule: weekly
+      weekday: tuesday
+      at: "08:10"
+      timezone: UTC
+      command: ats data ingest --source getdeploying_gpu_prices --dataset gpu_rental_price_weekly
+      concurrency: 1
+      retry:
+        attempts: 3
+        backoff_seconds: [60, 300, 1800]
+      freshness_slo_days: 10
+      semantics: one read of the published weekly file; changed weeks become new vintages, the open week may still change
+    openrouter_pricing_p1d_ingest:
+      enabled: true
+      source: openrouter_pricing
+      datasets: [openrouter_model_pricing_daily]
+      schedule: daily
+      at: "07:45"
+      timezone: UTC
+      command: ats data ingest --source openrouter_pricing --dataset openrouter_model_pricing_daily
+      concurrency: 1
+      retry:
+        attempts: 3
+        backoff_seconds: [60, 300, 1800]
+      # The list only answers with today's prices, so a missed day cannot be
+      # collected later; two silent days already breaks the weekly estimate.
+      freshness_slo_days: 2
+      semantics: one snapshot per UTC day of listed unit prices; revisions kept as vintages; history starts at the first collection
     openrouter_rankings_p7d_ingest:
       enabled: true
       source: openrouter_rankings
@@ -142,7 +208,7 @@ structured:
         attempts: 2
         backoff_seconds: [120, 600]
       scope:
-        public_routes: [livebench_git, terminal_bench_git, terminal_bench_science_json, osworld_json, automationbench_aa_public_page, scicode_aa_public_page, critpt_aa_public_page, mmmu_pro_aa_public_page, toolathlon_verified_html, spreadsheetbench_project, hle_aa_public_page]
+        public_routes: [livebench_v1_csv, terminal_bench_git, terminal_bench_science_json, osworld_json, automationbench_aa_public_page, scicode_aa_public_page, critpt_aa_public_page, mmmu_pro_aa_public_page, toolathlon_verified_html, spreadsheetbench_project, hle_aa_public_page]
         bulk_requests_per_run: 11
         conditional_requests: [etag, last_modified, git_sha, payload_sha256]
         hot_observation_days: 30
@@ -573,8 +639,8 @@ unstructured:
         fallback_only: yfinance_live_news
         fallback_on: [unreachable, tws_unreachable, unauthorized, provider_unavailable,
                       rate_limited, request_rejected, failed_slices]
-        human_title_url_review_required: true
-      semantics: TWS headlines daily; Yahoo only for failed primary scope and held for human review
+        human_title_url_review_required: false   # 2026-11-26: per-article automatic gates only
+      semantics: TWS headlines daily; Yahoo only for failed primary scope, published after per-article gates
 # Derived jobs: facts the platform produces itself from admitted/official documents. They are
 # ledgered, retried and freshness-checked like source jobs but have no ingestion-run record, so
 # the command's own result packet is the evidence (status + reason).
@@ -619,11 +685,15 @@ derived:
       # each entity is its own lease source. With a shared `chain_l1_governed_observers` name every scheduled run
       # was refused ("requires an active managed-queue lease") from 10-26 on and L1 evidence stopped at 10-25.
       source: chain_l1_governed_observers
-      entities: [l1_ai_production_adoption, l1_frontier_labs_commercialization, l1_frontier_raw_capability]
+      # 2026-12-08: + the two direct L1 readers (three-lab cross-section, unit economics).
+      entities: [l1_ai_production_adoption, l1_frontier_labs_commercialization, l1_frontier_raw_capability,
+                 l1_frontier_lab_competition, l1_model_unit_economics]
       entity_sources:
         l1_ai_production_adoption: l1_ai_production_adoption
         l1_frontier_labs_commercialization: l1_frontier_labs_commercialization
         l1_frontier_raw_capability: l1_frontier_raw_capability
+        l1_frontier_lab_competition: l1_frontier_lab_competition
+        l1_model_unit_economics: l1_model_unit_economics
       schedule: daily
       at: "09:00"
       timezone: UTC

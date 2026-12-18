@@ -294,7 +294,8 @@ class _Response:
 class _NotesClient:
     """Serves an archive listing and post bodies; optionally fails the first N calls to a URL."""
 
-    def __init__(self, flaky=None):
+    def __init__(self, flaky=None, page_size=0):
+        self.page_size = page_size
         self.calls: list[str] = []
         self.flaky = dict(flaky or {})
         essay = json.loads(_essay_seed().read_text(encoding="utf-8"))
@@ -321,8 +322,12 @@ class _NotesClient:
             self.flaky[url] = remaining - 1
             raise ConnectionResetError("tls reset")
         if "/archive?" in url:
-            offset = int(url.rsplit("offset=", 1)[1])
-            return _Response(json.dumps(self.listing if offset == 0 else []))
+            # the live API refuses `offset` and pages by cursor (2026-12-04)
+            assert "offset=" not in url
+            start = int(url.rsplit("cursor=", 1)[1]) if "cursor=" in url else 0
+            end = start + (self.page_size or len(self.listing))
+            return _Response(json.dumps({"posts": self.listing[start:end],
+                                         "nextCursor": str(end) if end < len(self.listing) else None}))
         slug = url.rsplit("/", 1)[1]
         return _Response(json.dumps(self.posts[slug]))
 
@@ -357,6 +362,18 @@ def test_live_route_lists_the_archive_then_reads_each_relevant_note_once():
                                        query_scope={"payloads": dict(adapter.discovered_payloads)}))
     assert len(client.calls) == before
     assert batch.provider_metadata["notes_ingested"]
+
+
+def test_the_archive_is_paged_by_cursor():
+    client = _NotesClient(page_size=1)
+    adapter = TickerTrendsPublicResearchAdapter(client=client, clock=lambda: NOW, include_notes=True,
+                                                sleep=lambda seconds: None)
+    result = adapter.discover(_request())
+    archive = [call for call in client.calls if "/archive?" in call]
+    # the listing is newest first: paging stops at the first page older than the notes start date
+    assert len(archive) == 3 and "cursor=" not in archive[0] and archive[1].endswith("cursor=1")
+    assert {"claude-code-vs-openai-codex-arr", "openai-and-anthropic-arr-tracking"} <= {
+        item.metadata["scope"] for item in result.candidates}
 
 
 def test_a_transient_reset_is_retried_and_a_dead_note_degrades_to_partial():

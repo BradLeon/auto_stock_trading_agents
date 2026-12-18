@@ -12,3 +12,4 @@ workflows:
   fundamental-material: {mode: legacy, task_ids: [fundamental-material]}   # event-impact-routing
   macro-review: {mode: legacy, task_ids: [macro-review]}
   technical-review: {mode: legacy, task_ids: [technical-review]}
+  thesis-monitor: {mode: legacy, task_ids: [thesis-monitor]}   # ant-thesis-monitor

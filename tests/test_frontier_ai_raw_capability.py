@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
+import pytest
+
 from ats.agents.evidence.layer_runner import (
     OBSERVER_RUNNER_EXTENSIONS, _configured_observers, run_registered_layer_observers,
 )
@@ -22,6 +24,12 @@ from ats.data.stores.structured.repository import SQLiteStructuredRepository
 
 FIXTURE = Path(__file__).parent / "fixtures" / "frontier_ai_raw_capability" / "sample_capability_payload.json"
 NOW = datetime(2026, 9, 16, tzinfo=timezone.utc)
+RELEASES = FIXTURE.with_name("model_releases.yaml")
+
+
+@pytest.fixture(autouse=True)
+def release_registry(monkeypatch):
+    monkeypatch.setattr("ats.data.model_releases.registry_path", lambda: RELEASES)
 
 
 def products(tmp_path):
@@ -92,6 +100,31 @@ def test_harbor_terminal_row_preserves_best_config_evidence_and_confidence():
     assert row["confidence_low"] == 55.39
     assert row["confidence_high"] == 60.97
     assert row["source_transport"] == "harbor_leaderboard_api"
+
+
+def test_terminal_bench_reads_version_4_1_and_does_not_keep_4_0_alongside():
+    """ant-data-onboarding 13.4: 4.1 replaces 4.0; the Hub's own page maps 4.1 to the leaderboard name 4-1-0."""
+    from ats.data.sources.frontier_ai_capability import BENCHMARK_METHODS, PUBLIC_ROUTES
+
+    route = PUBLIC_ROUTES["terminal_bench_4"]
+    assert route["body"] == {"package": "terminal-bench/terminal-bench", "name": "4-1-0"}
+    method = BENCHMARK_METHODS["terminal_bench_4"]
+    assert (method["label"], method["method_version"], method["comparability_group"]) == (
+        "Terminal-Bench 4.1", "4.1", "terminal_bench/4.1")
+    row = _parse_terminal_submission(
+        {"metadata": {"model_display": {"label": "Fable 5.2"}, "model_org": {"label": "Anthropic"},
+                      "reasoning_effort": "max"}, "metrics": {"accuracy": 65.8}},
+        source_url="https://example.test/functions/v1/leaderboard-read", fetched_date="2026-12-02")
+    assert (row["method_version"], row["task_set"]) == ("4.1", "terminal-bench-4.1")
+
+
+def test_terminal_bench_board_name_resolves_to_the_registered_fable_5_2():
+    """The 4.1 board writes "Fable 5.2" without the "Claude" prefix; the flagship cell stayed empty without it."""
+    from ats.data.model_releases import ModelReleaseRegistry
+
+    registry = ModelReleaseRegistry.load(Path(__file__).resolve().parents[1] / "config" / "data" / "model_releases.yaml")
+    release = registry.resolve("ANTHROPIC", ("fable-5.2",))
+    assert release is not None and release.model_id == "claude-fable-5.2"
 
 
 def test_osworld_strict_variant_can_enter_b_while_partial_stays_a_only():
@@ -221,10 +254,10 @@ def test_no_key_fallback_is_truthful_no_coverage():
 
 def test_public_source_parsers_emit_real_source_lineage_and_scope():
     livebench = b"model,math,code\nDeepSeek V4 Flash,80,70\n"
-    rows, meta = _parse_livebench_csv(livebench, source_url="https://raw.githubusercontent.com/LiveBench/new-livebench/main/public/table_2026_06_25.csv", fetched_date="2026-09-17")
+    rows, meta = _parse_livebench_csv(livebench, source_url="https://livebench.ai/v1/table_2026_06_25.csv", fetched_date="2026-09-17")
     assert rows[0]["lab_id"] == "DEEPSEEK"
     assert rows[0]["measurement_scope"] == "model_capability_proxy"
-    assert rows[0]["source_transport"] == "git_csv"
+    assert rows[0]["source_transport"] == "official_csv"
     assert meta["record_count"] == 1
     submission = {"metadata": {"model_display": {"label": "Fable 5.1"},
                                 "model_org": {"label": "Anthropic"}, "date": "2026-09-16",

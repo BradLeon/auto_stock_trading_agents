@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from ..agent.task_projection import ProjectionScope, reuse_decision
 from .read_scope import ReadUnavailable
-from .planning import MAX_UNCOVERED_FUNDAMENTAL, TASK_ROLE, _hash, build_plan
+from .planning import MAX_UNCOVERED_FUNDAMENTAL, TASK_ROLE, _hash, build_plan, task_config_hashes
 from .run_contracts import TriggerContext
 
 log = logging.getLogger(__name__)
@@ -239,6 +239,13 @@ def standalone(state, store=None):
     return freeze(plan)
 
 
+def config_refs_by_scope(plan) -> dict[tuple[str, str, str], set[str]]:
+    """The `config:` lineage each plan task requires of the projection it reads, keyed (role, scope kind, scope id)."""
+    return {(TASK_ROLE[task.task_id], task.scope.kind, task.scope.id):
+            {f"config:{path}@{digest}" for path, digest in task_config_hashes(plan, task.task_id, task.scope).items()}
+            for task in plan.tasks}
+
+
 def query_plan(plan):
     result = {}
     for task in plan.tasks:
@@ -269,6 +276,11 @@ def attach(snapshot, requirements, detail):
                                                if k != "requirements_hash"})
     snapshot.requirements = requirements
     return requirements
+
+
+def is_coverage_gap(payload) -> bool:
+    """Whether a Routine projection states that the company is uncovered rather than reading it."""
+    return ((payload or {}).get("coverage") or {}).get("status") == "uncovered"
 
 
 def validate_routine_value_contract(payload):

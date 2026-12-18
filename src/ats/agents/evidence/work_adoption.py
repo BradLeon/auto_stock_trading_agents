@@ -11,6 +11,9 @@ from itertools import pairwise
 import json
 from typing import Any
 
+from ...data.products.ai_adoption_bundle import paid_procurement_axis, source_axis_rows
+from ...data.products.ramp_ai_index import level_rows as ramp_level_rows
+
 CONSUMER = "layer"
 PRODUCTION_CLAIM_ID = "ai_core_production_workflow_penetration"
 PRODUCTION_CLAIM_DEFINITION_VERSION = "v3"
@@ -458,30 +461,10 @@ def _observe_ai_production_diffusion_v2(*, as_of, top_n: int, chart_dir: str,
     axes = bundle.get("axes", {})
     task_detail = axes.get("task_production", {}).get("detail", {})
     manifest = bundle.get("manifest")
-    axis_rows = []
+    axis_rows = source_axis_rows(bundle)
     facts, warnings = [], []
-    for axis_id, axis in axes.items():
-        headline = axis.get("headline") or {}
-        value = headline.get("value")
-        if value is None and axis_id == "task_production":
-            value = headline.get("production_traffic_share_pct")
-        row = {"axis_id": axis_id, "axis_label": axis.get("label"),
-               "source_id": axis.get("source_id"), "period": axis.get("period"),
-               "headline_value": value, "headline_unit": headline.get("unit", "percent"),
-               "trend_status": axis.get("trend", {}).get("status"),
-               "statistical_unit": axis.get("statistical_unit"),
-               "denominator": axis.get("denominator"), "geography": axis.get("geography"),
-               "input_observation_ids": axis.get("trend", {}).get("input_observation_ids", []),
-               "trend_explanation": axis.get("trend", {}).get("steps", []),
-               "trend_net_change_pp": axis.get("trend", {}).get("net_change_pp"),
-               "trend_slope_pp_per_period": axis.get("trend", {}).get("linear_slope_pp_per_period"),
-               "comparable_period_count": len(axis.get("trend", {}).get("periods", []))}
-        if axis_id == "worker_persistence":
-            row["axis_label"] = "员工近期工作使用率（群体）"
-        elif axis_id == "task_production":
-            row["statistical_unit"] = "published Claude 1P API task cell"
-            row["denominator"] = "当月 Claude 1P API 全部使用流量"
-        axis_rows.append(row)
+    for row in axis_rows:
+        axis_id, axis = row["axis_id"], axes[row["axis_id"]]
         facts.append({"kind": "axis_status", "axis_id": axis_id, "period": axis.get("period"),
                       "statement": f"{axis.get('label')}：{row['trend_status']}（{axis.get('period') or '无可用期间'}）。",
                       "input_observation_ids": row["input_observation_ids"]})
@@ -535,29 +518,7 @@ def _observe_ai_production_diffusion_v2(*, as_of, top_n: int, chart_dir: str,
     # or telemetry axes.  ``supplemental_signals`` remains as a replay alias for
     # older snapshots and visualization code.
     ramp_signal = _ramp_supplement(products, as_of=as_of)
-    overall_ramp = _ramp_series_summary(ramp_signal, "adoption_overall")
-    ramp_rows = _ramp_level_rows((ramp_signal.get("slices") or {}).get("adoption_overall") or {})
-    ramp_rows = sorted(ramp_rows, key=lambda row: str(row.get("period", "")))
-    ramp_trend = "insufficient_history"
-    ramp_net_change = None
-    if len({str(row.get("period", ""))[:7] for row in ramp_rows}) >= 3 and ramp_rows:
-        ramp_net_change = float(ramp_rows[-1]["value"]) - float(ramp_rows[0]["value"])
-        ramp_trend = ("expanding" if ramp_net_change > 0.1 else
-                      "contracting" if ramp_net_change < -0.1 else "stable")
-    ramp_axis = {
-        "axis_id": "paid_procurement", "axis_label": "企业付费采购与支出",
-        "source_id": "ramp_ai_index", "period": overall_ramp.get("latest_period"),
-        "headline_value": overall_ramp.get("latest_value"), "headline_unit": "percent",
-        "trend_status": ramp_trend, "statistical_unit": "Ramp 网络中相关付款企业 cohort",
-        "denominator": "Ramp 相关企业 cohort；不是全美企业、员工或席位总数",
-        "geography": "Ramp customer network",
-        "input_observation_ids": sorted({str(row.get("observation_id")) for row in ramp_rows
-                                         if row.get("observation_id")}),
-        "trend_explanation": ["只在 Ramp adoption_overall 的 source-native 月度序列内判断方向。"],
-        "trend_net_change_pp": ramp_net_change, "trend_slope_pp_per_period": None,
-        "comparable_period_count": overall_ramp.get("period_count", 0),
-        "role": "primary_evidence_axis",
-    }
+    ramp_axis = paid_procurement_axis((ramp_signal.get("slices") or {}).get("adoption_overall") or {})
     packet["axis_overview"].append(ramp_axis)
     packet["axes"]["paid_procurement"] = {**ramp_axis, "source_status": ramp_signal.get("status"),
                                               "detail": ramp_signal}
@@ -762,22 +723,10 @@ def _ramp_context(signal: dict[str, Any], *, compact: bool) -> dict[str, Any]:
     return out
 
 
-def _ramp_level_rows(item: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return only source-native level rows for a Ramp slice."""
-    rows = item.get("rows") or []
-    return [row for row in rows if row.get("value") is not None and (
-        str(row.get("metric_id", "")).endswith("adoption_share")
-        or str(row.get("metric_id", "")).endswith("spend_per_employee")
-        or str(row.get("metric_id", "")).endswith("api_spend_share")
-        or ".token_spend_share_by_" in str(row.get("metric_id", ""))
-        or not row.get("metric_id")
-    )]
-
-
 def _ramp_series_summary(signal: dict[str, Any], scope: str) -> dict[str, Any]:
     """Summarise one Ramp level series without cross-source arithmetic."""
     item = (signal.get("slices") or {}).get(scope, {})
-    rows = _ramp_level_rows(item)
+    rows = ramp_level_rows(item)
     width = 10 if scope.startswith("token_spend_share") else 7   # weekly scopes keep the exact week
     periods = sorted({str(row.get("period", ""))[:width] for row in rows if row.get("period")})
     latest = periods[-1] if periods else ""
@@ -1115,7 +1064,7 @@ def _render_ai_production_diffusion_v2(packet: dict[str, Any]) -> str:
     ramp_summaries = [_ramp_series_summary(ramp, scope_name) for scope_name in RAMP_SCOPES]
     overall_summary = next(item for item in ramp_summaries if item["scope"] == "adoption_overall")
     ramp_slices = ramp.get("slices") or {}
-    overall_rows = _ramp_level_rows(ramp_slices.get("adoption_overall") or {})
+    overall_rows = ramp_level_rows(ramp_slices.get("adoption_overall") or {})
     overall_rows = sorted(overall_rows, key=lambda row: str(row.get("period", "")))
     first_overall = overall_rows[0].get("value") if overall_rows else None
     if overall_summary["latest_value"] is not None:

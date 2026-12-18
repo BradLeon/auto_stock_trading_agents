@@ -34,10 +34,10 @@ from ats.schemas.memory import TradeLogEntry  # noqa: E402
 #    silently tolerated.
 TEST_ONLY_PERSISTENT_SOURCES: frozenset[str] = frozenset({
     # Identifiers the test suite passes to the collection helpers. They are NOT
-    # catalog sources, so the lease has to name them. A new one surfaces as a
+    # structured-catalog sources (tw_ic_exports and kr_semiconductor_exports are chain source ids), so the lease has to name them. A new one surfaces as a
     # PermissionError in the test that uses it — add it here, do not widen the
     # check.
-    "tf", "tw_ic_exports", "kr", "ibkr", "model_price", "l1_ai_production_adoption",
+    "tf", "tw_ic_exports", "kr_semiconductor_exports", "kr", "ibkr", "model_price", "l1_ai_production_adoption",
 })
 
 

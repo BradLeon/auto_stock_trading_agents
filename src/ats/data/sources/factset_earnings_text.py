@@ -332,6 +332,22 @@ def _current_quarter(document: FactSetPDF, *, semantic: bool = False) -> str:
     return normalize_quarter(match.group(1)) if match else ""
 
 
+def _scorecard_quarter(document: FactSetPDF) -> str:
+    """Quarter named by the title page's "Earnings Scorecard: For Qn YYYY" heading.
+
+    Once a season is nearly over the report moves growth to the next quarter while the
+    scorecard (and its "with 99% ... reporting actual results") still describes the
+    finished one (2026-12-04: Scorecard Q3 2026, Growth Q4 2026). Falls back to the
+    growth quarter when the heading is absent, as in reports where both agree.
+    """
+    titles = [page.text for page in document.pages
+              if 'EARNINGS INSIGHT' in page.text.upper()
+              and 'Key Metrics' in page.text and 'Earnings Scorecard:' in page.text]
+    first = titles[0] if len(titles) == 1 else (document.pages[0].text if document.pages else "")
+    match = re.search(r"Earnings Scorecard:\s*For\s*(Q\s*[1-4]\s*20\s*\d{2})", first, re.I)
+    return normalize_quarter(match.group(1)) if match else _current_quarter(document)
+
+
 def _number(token: str) -> int:
     normalized = token.strip().lower()
     return _WORD_NUMBER.get(normalized, int(normalized) if normalized.isdigit() else -1)
@@ -424,7 +440,7 @@ def extract_revision_breadth(document: FactSetPDF,
 
 def extract_scorecard(document: FactSetPDF, run: FactSetExtractionRun) -> TextExtractorResult:
     result = TextExtractorResult(name="scorecard")
-    quarter = _current_quarter(document)
+    quarter = _scorecard_quarter(document)
     specs = (
         ("reporting_coverage", "earnings.reporting.coverage", MetricGroup.COVERAGE,
          r"(?P<value>\d{1,3})\s*%\s+of\s+(?:the\s+)?(?:companies\s+in\s+the\s+)?S&P\s*500\s+(?:companies\s+)?(?:reporting|have\s+reported)\s+actual\s+results"),
@@ -569,8 +585,10 @@ def extract_valuation(document: FactSetPDF, run: FactSetExtractionRun) -> TextEx
             block = re.search(
                 rf"{horizon}\s+12\s*-?\s*month\s+P/E\s+ratio(?:\s+for\s+the\s+S&P\s*500)?\s+is\s+"
                 r"\d+(?:\.\d+)?[.,]?\s+(?:(?:This\s+P/E\s+ratio|which)\s+)?is\s+"
-                r"(?:below|above)\s+(?:the\s+)?5\s*-\s*year\s+average(?:\s+of)?\s*\(?(?P<five>\d+(?:\.\d+)?)\)?\s+"
-                r"(?:but|and)\s+(?:above|below)\s+(?:the\s+)?10\s*-\s*year\s+average(?:\s+of)?\s*\(?(?P<ten>\d+(?:\.\d+)?)\)?",
+                # 2026-12-04 report: "below the 5-year average of 24.4 but equal to the 10-year average of 23.7".
+                r"(?:below|above|equal\s+to)\s+(?:the\s+)?5\s*-\s*year\s+average(?:\s+of)?\s*\(?(?P<five>\d+(?:\.\d+)?)\)?\s+"
+                r"(?:but|and)\s+(?:above|below|equal\s+to)\s+(?:the\s+)?10\s*-\s*year\s+average(?:\s+of)?\s*"
+                r"\(?(?P<ten>\d+(?:\.\d+)?)\)?",
                 flat, re.I)
             if block:
                 for field, metric, value_group in (
@@ -828,6 +846,13 @@ def extract_index_text_semantic(document: FactSetPDF, *, document_id: str,
     for page in document.pages:
         flat, offsets = _flat_page(page)
         match = bottom_up.search(flat)
+        if match and re.match(r"(?:[^.]|\.\d){0,60}?\bfrom\s+[A-Z][a-z]+\s+\d{1,2}\s+to\s+[A-Z][a-z]+\s+\d{1,2}\b",
+                              flat[match.end():]):
+            # A closed historical window is not the report's current estimate (2026-12-04, "Topic of the Week":
+            # "increased by 1.6% (to $95.05 from $93.52) from September 30 to November 30", while the current
+            # figure on the estimate page is "(to $94.94 from $93.52) since September 30"). Taking both made the
+            # index core a conflict and nothing was published.
+            match = None
         if match:
             period = normalize_quarter(match['quarter'])
             if not period:

@@ -51,6 +51,11 @@ class ChiefDecisionState(BaseModel):
     # cycle's rows show proposal -> review -> next proposal in the order they happened.
     chief_reasoning: dict = Field(default_factory=dict)     # full reasoning (ChiefReasoning); card shows summary
     option_actions: list[dict] = Field(default_factory=list)  # advice on held options, executed by hand
+    # ant-decision-integration D1/D2: answers to actionable thesis exit signals, and the response gate's verdict
+    signal_responses: list[dict] = Field(default_factory=list)
+    signal_gate_missing: list[str] = Field(default_factory=list)   # non-empty = sent back to the Chief
+    signal_rounds: int = 0                                          # gate send-backs; counted against max_risk_rounds
+    signal_detail: dict = Field(default_factory=dict)               # exits and monitor refs the gate checked
     proposed_at: datetime | None = None
     reviewed_at: datetime | None = None
 
@@ -61,6 +66,11 @@ class ChiefDecisionState(BaseModel):
     approval_summary: str = ""          # banner + risk block + order lines (the card body)
     normalization_errors: list[str] = Field(default_factory=list)
     normalization_fixable: bool = False  # every refusal is the proposal's to fix -> back to the Chief
+    # overnight-session-scheduling D2: an overnight-venue proposal must be approved before this instant
+    # (the session's close minus the approval window); None on the regular venue.
+    approval_deadline: datetime | None = None
+    session_closes_at: datetime | None = None
+    session_venue: str = ""             # the venue the deadline belongs to: "overnight" | "extended"
     execution_price_audit: list[dict] = Field(default_factory=list)
 
     # decision-audit loop (Phase B, ARCHITECTURE §5.2–5.3). `decisions` stays this round's FULL

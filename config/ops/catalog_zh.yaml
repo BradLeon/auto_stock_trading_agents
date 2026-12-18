@@ -36,6 +36,30 @@ jobs:
     source: Anthropic Economic Index 公开数据（Hugging Face 仓库）
     used_by: L1 产业采用观测器 → 层分析 L1
     if_broken: L1 缺"AI 在做哪些工作"的结构读数。发布不定期，长时间"无新数据"属正常。
+  epoch_capabilities_index_p7d_ingest:
+    label: Epoch 能力指数
+    what: 每周记录 Epoch AI 公布的各模型综合能力指数及可信区间。
+    source: Epoch AI 公开数据文件（CC BY 4.0）
+    used_by: 模型领先性判断 → ANT 观测
+    if_broken: 领先性读数停在上一快照。固定点变动会按口径变化拒收，需核对 Epoch 方法说明。
+  artificial_analysis_indices_p7d_ingest:
+    label: Artificial Analysis 指数
+    what: 每周记录各模型的智能指数、六个行业能力指数和跑完智能指数的成本。
+    source: Artificial Analysis 官方免费数据接口（仅内部使用，须署名）
+    used_by: 模型领先性与单任务成本的人工查看；不供模型任务读取
+    if_broken: 指数停在上一快照。401 或 403 检查密钥；指数换主版本会拒收，需核对方法说明。
+  getdeploying_gpu_prices_weekly_ingest:
+    label: GPU 租赁价格
+    what: 每周读取各型号 GPU 挂牌价的周度中位数：按需价用于判读，现货价和 12 个月预订价作旁证。
+    source: GetDeploying 公开周度数据文件（CC BY 4.0，须署名）
+    used_by: 算力投入是否过剩的判断 → ANT 观测
+    if_broken: 价格停在上一周，超过 21 天标为数据过期。列或型号名改变会拒收，需核对数据页说明。
+  openrouter_pricing_p1d_ingest:
+    label: OpenRouter 模型标价
+    what: 每天记录 OpenRouter 公开模型列表里各模型的输入与输出单价。
+    source: OpenRouter 公开模型列表接口
+    used_by: 估算花费份额与旗舰模型价格变化 → ANT 观测；新上架型号作为模型发布候选（列在采集日报）
+    if_broken: 漏掉的日子补不回来，对应周的估算花费份额显示"无价格数据"，新型号候选也会晚出现。SLO 2 天。
   openrouter_rankings_p7d_ingest:
     label: OpenRouter 模型调用排行
     what: OpenRouter 上各模型 / 各实验室的 token 调用量，按周汇总。
@@ -346,6 +370,12 @@ workflows:
     source: 新闻、公告
     used_by: 首席决策（作为补充，与例行基本面并读）
     if_broken: 重大事项不会进入首席视野。窗口 14 天。
+  thesis-monitor:
+    label: 持仓论点监测（周）
+    what: 按预先写好的退出 / 减仓 / 加仓规则检查持仓论点（目前只有 ANT）：21 个指标逐项判定、规则是否成立、是否复核点与加仓禁止窗口；再由模型给定性指标和命中写解释（不改判定）。周六 11:00 台北，排在行业复核之后；被监测标的财报入库后再跑一次。
+    source: 公司披露指标（招股书 / 10-Q）、OpenRouter 份额与标价、评测成绩与发布登记、Ramp、GPU 租价、风控登记的解禁窗口
+    used_by: 你本人（报告「持仓论点监测-ANT-日期.md」、看板论点监测页、状态变化时的飞书消息）；暂不进首席决策（接入在 ant-decision-integration）
+    if_broken: 论点恶化或复核点不会被提醒，只能等你自己看数据。每周一次，晚一周发现。
   clerk-daily:
     label: 账务日结
     what: 收盘后核对成交、持仓与现金，生成 Clerk 日报，登记账务异常。

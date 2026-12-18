@@ -178,7 +178,8 @@ def business_inputs(isolated, monkeypatch, tmp_path):
     from ats.agents.macro.outputs import MacroReviewLLMView
     from ats.agents.pead.outputs import ContextUpdateView
     from ats.agents.sector import rotation, structure
-    from ats.agents.sector.outputs import LayerRotationView, LayerVerdictView, StructureView
+    from ats.agents.sector.outputs import (LayerRotationView, LayerVerdictEventView, LayerVerdictView,
+                                           StructureView)
     from ats.config import REPO_ROOT, reset_config_cache
     from ats.data import document_assets, macro
     from ats.data.stores.unstructured import get_platform_unstructured_store
@@ -243,13 +244,19 @@ def business_inputs(isolated, monkeypatch, tmp_path):
     monkeypatch.setattr(consensus,"_yf_analyst",lambda symbol:{})
     responses=[]
     from ats.agents.information import extract
+    from ats.agents.information.event_components import ComponentBatchView
     from ats.agents.information.outputs import InformationInsightBatchView
     from ats.agents.pead.outputs import InsightBatchView
     def model(agent,schema,context,**kwargs):
         responses.append({"agent":agent,"schema":schema.__name__,"context":context})
-        if schema is LayerVerdictView:
+        if schema in (LayerVerdictView, LayerVerdictEventView):
+            # event-impact-routing is live: the event view makes `risk_claims` mandatory, and L4 declares none.
+            extra = {"risk_claims": []} if schema is LayerVerdictEventView else {}
             return schema(layer_key="L4_interconnect",layer_status="steady",confidence=.2,
-                          rationale="Controlled admitted inputs; uncertainties retained.")
+                          rationale="Controlled admitted inputs; uncertainties retained.", **extra)
+        if schema is ComponentBatchView:
+            return schema(components=[dict(fact_indices=[0], cluster_key="cohr-capacity", scope="entity",
+                content="Coherent 新增产线。", entities=["COHR"], materiality="minor", direction="positive")])
         if schema is LayerRotationView:
             return schema(regime="steady",summary="Layer inputs imply neutral allocation.")
         if schema is StructureView:return schema()
@@ -341,7 +348,12 @@ def test_six_roles_actual_dispatcher_publish_with_provenance(business_inputs, is
     ("fundamental-routine","entity","COHR",{"information-brief","fundamental-routine"}),
     ("sector-review","sector","ai_hardware",{"layer-review","sector-review"})])
 def test_actual_workflow_cli_single_and_dependency_subflows(business_inputs, isolated, capsys, record_property,
-                                                            task, kind, ident, expected):
+                                                            monkeypatch, task, kind, ident, expected):
+    # `workflow run` asks the data-product health gate before every task (29c6b4d); this fixture holds one document,
+    # so the real gate refuses it (next test). Here the products are declared healthy and the sub-flow is the subject;
+    # the stand-in records who was asked, so a CLI that stops consulting the gate still fails.
+    asked=[]
+    monkeypatch.setattr("ats.workflow.consumer_health.gate",lambda task_id,**kw:asked.append(task_id))
     code=cli.main(["workflow","run","--task",task,"--scope-kind",kind,"--scope-id",ident,
                    "--trigger-id","cli-"+task,"--inputs-json",json.dumps({"fundamental-routine":{"use_llm":False},
                     "data_vintage_refs":[business_inputs.document.sha256]})])
@@ -351,9 +363,23 @@ def test_actual_workflow_cli_single_and_dependency_subflows(business_inputs, iso
     payload=json.loads(output[start:])
     assert code==0 and payload["status"]=="complete",payload
     assert {row["task_id"] for row in payload["result"]["outcomes"]}==expected
+    assert set(asked)==expected
     assert all(row["projection_refs"] for row in payload["result"]["outcomes"])
     assert not payload["result"]["decision_cycle_entered"]
     record_property("cli_result",json.dumps(payload))
+
+
+def test_actual_workflow_cli_real_health_gate_blocks_missing_products(business_inputs, isolated, capsys, monkeypatch):
+    monkeypatch.setattr("ats.workflow.consumer_health.feishu_notify",lambda *a,**kw:None)
+    cli.main(["workflow","run","--task","sector-review","--scope-kind","sector","--scope-id","ai_hardware",
+              "--trigger-id","cli-unhealthy","--inputs-json","{}"])
+    output=capsys.readouterr().out
+    payload=json.loads(output[output.find('{\n  "trigger_key"'):])
+    assert payload["status"]=="incomplete"
+    rows={row["task_id"]:row for row in payload["result"]["outcomes"]}
+    assert rows["layer-review"]["status"]=="blocked" and "data products unhealthy" in rows["layer-review"]["detail"]
+    assert rows["sector-review"]["status"]=="blocked" and not rows["sector-review"]["projection_refs"]
+    assert not business_inputs.responses
 
 
 def decision_run(business_inputs, isolated, *, mode="routine", runner=None, before_dispatch=None):

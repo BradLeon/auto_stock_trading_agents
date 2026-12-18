@@ -5,10 +5,10 @@ def test_active_pead_roster_matches_current_portfolio_scope():
     targets = [str(symbol).upper() for symbol in load_pead_global()["targets"]]
 
     # 2026-11-04 (user): AMZN and MU moved up from observe; SNDK, AXTI, FORM added; TSLA and AAPL are followed
-    # outside the AI-hardware chain.
+    # outside the AI-hardware chain. 2026-11-26 (user): ANT added after its 11-19 listing.
     assert targets == [
         "GOOG", "MSFT", "AMZN", "NVDA", "AVGO", "MRVL", "SKHY", "MU", "SNDK",
-        "TSM", "ASML", "LRCX", "LITE", "COHR", "AXTI", "FORM", "TSLA", "AAPL",
+        "TSM", "ASML", "LRCX", "LITE", "COHR", "AXTI", "FORM", "TSLA", "AAPL", "ANT",
     ]
     assert all(is_pead_target(symbol) for symbol in targets)
     assert not any(is_pead_target(symbol) for symbol in ("CRDO", "VRT", "KLAC"))

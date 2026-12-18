@@ -258,6 +258,45 @@ def events_calendar_command(args, *, parser) -> int:
                                      actor=args.actor, reason=args.reason, evidence=evidence)
         print(json.dumps(event, ensure_ascii=False, indent=2))
         return 0
+    if args.action in {"label", "register"}:
+        from ..data import fiscal
+
+        subject = "--event-id" if args.action == "label" else "--entity and --date"
+        if not ((args.event_id if args.action == "label" else args.entity and args.date)
+                and args.fiscal_label and args.actor and args.reason):
+            parser.error(f"events {args.action} requires {subject}, --fiscal-label, --actor and --reason")
+        year, quarter = fiscal.parse_label(args.fiscal_label)
+        if year is None or quarter is None:
+            parser.error("--fiscal-label must name a fiscal year and quarter, e.g. FY2026Q4")
+        try:
+            evidence = json.loads(args.evidence_json or "{}")
+            given = {"fiscal_year": year, "fiscal_quarter": quarter, "actor": args.actor,
+                     "reason": args.reason, "evidence": evidence}
+            event = (store.label_earnings_event(args.event_id, **given) if args.action == "label" else
+                     store.register_earnings_event(args.entity, event_date=args.date, **given))
+        except json.JSONDecodeError as exc:
+            parser.error(f"--evidence-json is invalid JSON: {exc}")
+        except (KeyError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(event, ensure_ascii=False, indent=2))
+        return 0
+    if args.action == "register-index":
+        if not (args.entity and args.index and args.announced and args.rebalance and args.effective
+                and args.source_url and args.actor and args.reason):
+            parser.error("events register-index requires --entity, --index, --announced, --rebalance, "
+                         "--effective, --source-url, --actor and --reason")
+        try:
+            evidence = json.loads(args.evidence_json or "{}") or {"source_url": args.source_url}
+            event = store.register_index_inclusion(
+                args.entity, index=args.index, announced_on=args.announced, rebalance_date=args.rebalance,
+                effective_date=args.effective, source_url=args.source_url, actor=args.actor,
+                reason=args.reason, evidence=evidence)
+        except json.JSONDecodeError as exc:
+            parser.error(f"--evidence-json is invalid JSON: {exc}")
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(json.dumps(event, ensure_ascii=False, indent=2))
+        return 0
     if args.action == "cancel":
         if not args.event_id or not args.actor or not args.reason:
             parser.error("events cancel requires --event-id, --actor and --reason")
@@ -635,6 +674,8 @@ DISPATCH_RETIRED = {
 
 def workflow_command(args, *, parser) -> int:
     """Phase E task execution and read-only run/trigger ledger inspection."""
+    if getattr(args, "no_reuse", False) and (args.trigger_kind != "manual" or not args.reason.strip()):
+        parser.error("--no-reuse 仅用于 manual 触发，且须带 --reason")
     from ..workflow.store import WorkflowStore
 
     store = WorkflowStore()
@@ -756,7 +797,8 @@ def workflow_command(args, *, parser) -> int:
 
     result = service.dispatch(trigger, request=request, plan_factory=plan_factory,
                               dispatcher=Dispatcher(workflow_store=store, vintage_resolver=default_data_vintage,
-                                                    product_health=product_health_gate))
+                                                    product_health=product_health_gate,
+                                                    force_recompute_reason=(args.reason if args.no_reuse else "")))
     from ..workflow.report_publishers import publish
 
     reports = publish(workflow_id, result, store_path=store.path)
@@ -2230,6 +2272,35 @@ def _run_managed_article_ingestion(*, source_ids: set[str] | None = None,
     return outcomes
 
 
+def _run_registration(action: str, *, entity: str, form: str, file: str, filing_date: str,
+                      accession: str, as_of: str) -> int:
+    """Registration filings of a declared issuer: local file, one-off SEC backfill, or the version chain."""
+    from datetime import date
+
+    from ..data.pipelines.unstructured import registration
+
+    if not entity:
+        print(f"❌ {action} 需要 --entity")
+        return 2
+    try:
+        if action == "registration-filings":
+            cutoff = date.fromisoformat(as_of[:10]) if as_of else None
+            chain = registration.registration_filings(entity, as_of=cutoff)
+            result = {"status": "succeeded", "entity": entity.upper(), "as_of": as_of or None,
+                      "filings": chain, "latest": chain[-1] if chain else None}
+        elif action == "registration-ingest":
+            if not form or not file:
+                print("❌ registration-ingest 需要 --form 与 --file")
+                return 2
+            result = registration.ingest_file(entity, form, file, filing_date=filing_date, accession=accession)
+        else:
+            result = registration.backfill(entity)
+    except (OSError, ValueError) as exc:
+        result = {"status": "failed", "reason_code": str(exc) or type(exc).__name__}
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    return 0 if result["status"] in {"succeeded", "no_change", "partial", "quarantined"} else 1
+
+
 def run_data(
     action: str,
     value: str = "",
@@ -2239,6 +2310,10 @@ def run_data(
     ingest_new: bool = False,
     series: str = "",
     entity: str = "",
+    form: str = "",
+    file: str = "",
+    filing_date: str = "",
+    accession: str = "",
     provider: list[str] | None = None,
     since: str = "",
     as_of: str = "",
@@ -2287,6 +2362,8 @@ def run_data(
     evidence_fingerprint_paths: list[str] | None = None,
     evidence_reason: str = "",
     evidence_event_id: str = "",
+    disclosure: dict | None = None,
+    model_release: dict | None = None,
 ) -> int:
     """Inspect stable data products without knowing their backing tables."""
     import json
@@ -2360,6 +2437,22 @@ def run_data(
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return 0 if result["status"] in {"succeeded", "no_change", "partial",
                                          "quarantined"} else 1
+
+    if action.startswith("disclosure-"):
+        from . import disclosure_cli
+
+        return disclosure_cli.run(
+            action, entity=entity or value, form=form, metric=metric, status=status, as_of=as_of,
+            output_format=output_format, isolated=bool(db_path or artifact_root or force), **(disclosure or {}))
+
+    if action.startswith("model-release-"):
+        from . import model_release_cli
+
+        return model_release_cli.run(action, status=status, output_format=output_format, **(model_release or {}))
+
+    if action in {"registration-ingest", "registration-backfill", "registration-filings"}:
+        return _run_registration(action, entity=entity or value, form=form, file=file,
+                                 filing_date=filing_date, accession=accession, as_of=as_of)
 
     if action == "chain-source-collect":
         source_id = source or value
@@ -3170,6 +3263,21 @@ def main(argv: list[str] | None = None) -> int:
             "article-metadata-reconcile",
             "document-ingest",
             "fixed-ingest",
+            "registration-ingest",
+            "registration-backfill",
+            "registration-filings",
+            "disclosure-extract",
+            "disclosure-candidates",
+            "disclosure-confirm",
+            "disclosure-reject",
+            "disclosure-correct",
+            "disclosure-derive",
+            "disclosure-series",
+            "disclosure-derived",
+            "model-release-candidates",
+            "model-release-confirm",
+            "model-release-dismiss",
+            "model-release-add",
             "chain-source-collect",
             "article-evidence-observe",
             "evidence-observe",
@@ -3277,6 +3385,28 @@ def main(argv: list[str] | None = None) -> int:
     data.add_argument("--dataset", default="", help="结构化 dataset ID 过滤")
     data.add_argument("--scope", default="", help="Ramp 图表 scope（adoption_overall 等）")
     data.add_argument("--entity", default="", help="实体过滤")
+    data.add_argument("--form", default="", help="registration-ingest: 表单类型 S-1 / S-1/A / 424B4")
+    data.add_argument("--file", default="", help="registration-ingest: 本地注册文件（HTML 或 SEC 完整提交文本）")
+    data.add_argument("--filing-date", default="",
+                      help="registration-ingest: 申报日期 YYYY-MM-DD；封面写明时可省略，给出时须一致")
+    data.add_argument("--accession", default="", help="registration-ingest: SEC accession 号（若已知）")
+    data.add_argument("--document", default="", help="disclosure-extract: 指定已入库文件（代替 --form 取最新一版）")
+    data.add_argument("--candidate", action="append", default=[],
+                      help="disclosure-confirm/reject/correct、model-release-confirm/dismiss: 候选 ID，可重复")
+    data.add_argument("--tier", choices=["general_flagship", "other"], default=None,
+                      help="model-release-confirm/add: 模型层级")
+    data.add_argument("--release-date", default="", help="model-release-confirm/add: 官方公告的发布日期 YYYY-MM-DD")
+    data.add_argument("--url", default="", help="model-release-confirm/add: 实验室自己域名上的公告链接")
+    data.add_argument("--lab", default="", help="model-release-add: 实验室 ID，例如 ZAI")
+    data.add_argument("--model", default="", help="model-release-add: 模型 ID；confirm 可省略")
+    data.add_argument("--name", default="", help="model-release-confirm/add: 显示名")
+    data.add_argument("--alias", action="append", default=[],
+                      help="model-release-confirm/add: 同一模型的其他叫法（含同型号的其他候选 ID），可重复")
+    data.add_argument("--reviewer", default="", help="disclosure-confirm/reject/correct: 审阅人")
+    data.add_argument("--note", default="", help="disclosure-reject/correct: 理由；confirm 可选")
+    data.add_argument("--basis-note", default="", help="disclosure-confirm: 记录口径变化")
+    data.add_argument("--set", dest="changes", action="append", default=[],
+                      help="disclosure-correct/derive: 字段=值，例如 period_end=2026-09-30，可重复")
     data.add_argument("--lookback-days", type=int, default=7,
                       help="evidence-observe: 向前查找最近一次已发布财报的天数（日常 7，补抽 60）")
     data.add_argument("--dry-run", action="store_true",
@@ -3490,6 +3620,8 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--reason", default="", help="retry: audited compensation reason")
     wf.add_argument("--decision-profile", default="")
     wf.add_argument("--decision-cycle", action="store_true")
+    wf.add_argument("--no-reuse", action="store_true",
+                    help="run: 不复用已有投影、全部重算（仅 manual 触发；须带 --reason，写入每个任务的复用记录）")
     wf.add_argument("--inputs-json", default="{}")
     wf.add_argument("--as-of", default="", help="显式冻结的 ISO 8601 as-of 时点")
     wf.add_argument("--status", default="")
@@ -3569,13 +3701,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     evi.add_argument("--output", default="", help="layer/ai-production: Markdown 审阅文档路径")
     evi.add_argument("--chart-dir", default="", help="layer/ai-production: PNG/sidecar 输出目录")
-    ev = sub.add_parser("events", help="事件日历 (list / upcoming / refresh / status / candidates)")
+    ev = sub.add_parser("events", help="事件日历 (list / upcoming / refresh / status / candidates / label / register / register-index)")
     ev.add_argument("action", choices=["list", "upcoming", "refresh", "status",
-                                       "candidates", "override", "cancel", "withdraw"])
+                                       "candidates", "override", "cancel", "withdraw", "label", "register",
+                                       "register-index"])
+    ev.add_argument("--entity", default="", help="register/register-index: 证券代码")
+    ev.add_argument("--index", default="", help="register-index: 指数代码，如 NDX")
+    ev.add_argument("--announced", default="", help="register-index: 宣布日 YYYY-MM-DD")
+    ev.add_argument("--rebalance", default="", help="register-index: 指数基金调仓日（收盘）YYYY-MM-DD")
+    ev.add_argument("--effective", default="", help="register-index: 生效日（开盘前）YYYY-MM-DD")
+    ev.add_argument("--source-url", default="", help="register-index: 指数方公告链接")
+    ev.add_argument("--fiscal-label", default="", help="label/register: 财季标签，如 FY2026Q4")
     ev.add_argument("--days", type=int, default=30, help="upcoming window")
     ev.add_argument("--source", action="append", default=[], help="refresh: source ID，可重复")
     ev.add_argument("--event-id", default="")
-    ev.add_argument("--date", default="", help="override: 新日期 YYYY-MM-DD")
+    ev.add_argument("--date", default="", help="override/register: 日期 YYYY-MM-DD")
     ev.add_argument("--actor", default="")
     ev.add_argument("--reason", default="")
     ev.add_argument("--evidence-json", default="{}")
@@ -3781,9 +3921,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "data":
         persistent_write = args.action in {
             "ingest", "article-ingest", "document-ingest", "fixed-ingest", "factset-import", "factset-reprocess",
+            "registration-ingest", "registration-backfill",
             "factset-refresh", "factset-semantic-refresh", "calendar-refresh", "calendar-finalize",
         } or (args.action == "release-check" and args.ingest_new)
         persistent_write = persistent_write or args.action == "chain-source-collect"
+        persistent_write = persistent_write or args.action in {
+            "disclosure-confirm", "disclosure-reject", "disclosure-correct", "disclosure-derive"} or (
+            args.action == "disclosure-extract" and not args.dry_run)
         persistent_write = persistent_write or (
             args.action in {"evidence-observe", "macro-news-collect", "article-evidence-observe"}
             and not args.dry_run)
@@ -3806,6 +3950,17 @@ def main(argv: list[str] | None = None) -> int:
                     raw_args = list(argv) if argv is not None else sys.argv[1:]
                     trigger_at = datetime.now(timezone.utc).replace(second=0, microsecond=0)
                     source_id = args.source or args.value or args.group or args.dataset
+                    if args.action.startswith("registration-"):
+                        # One source per command; the worker reads the file from the repository root, so the
+                        # operator's relative path is made absolute before it is queued.
+                        from ..data.pipelines.unstructured import registration
+
+                        source_id = (registration.LOCAL_SOURCE_ID if args.action == "registration-ingest"
+                                     else registration.SEC_SOURCE_ID)
+                        if args.file:
+                            raw_args = [*raw_args, "--file", str(Path(args.file).expanduser().resolve())]
+                    if args.action.startswith("disclosure-"):
+                        source_id = "company_disclosure_metrics"
                     if args.action == "evidence-observe":
                         source_id = source_id or args.entity
                     elif args.action == "macro-news-collect":
@@ -3831,6 +3986,9 @@ def main(argv: list[str] | None = None) -> int:
                         trigger_kind="manual", trigger_ref=trigger_at.isoformat(),
                         command=["ats", *raw_args], policy_fingerprint=policy,
                         requested_as_of=trigger_at.isoformat(), priority=20,
+                        # A person's release decision, or a run that calls a model, is never replayed later by the
+                        # queue: the operator reruns the command.
+                        max_attempts=1 if args.action.startswith("disclosure-") else 3,
                     )
                     result = queue.run_one(task_id=task_id)
                     if result is None:
@@ -3895,6 +4053,10 @@ def main(argv: list[str] | None = None) -> int:
             args.action,
             args.value,
             source=args.source,
+            form=args.form,
+            file=args.file,
+            filing_date=args.filing_date,
+            accession=args.accession,
             group=args.group,
             ingest_new=args.ingest_new,
             series=args.series,
@@ -3947,6 +4109,13 @@ def main(argv: list[str] | None = None) -> int:
             evidence_fingerprint_paths=args.evidence_fingerprint_paths,
             evidence_reason=args.evidence_reason,
             evidence_event_id=args.evidence_event_id,
+            disclosure={"dry_run": args.dry_run, "document_id": args.document, "candidate_ids": args.candidate,
+                        "reviewer": args.reviewer, "note": args.note, "basis_note": args.basis_note,
+                        "settings_changes": args.changes} if args.action.startswith("disclosure-") else None,
+            model_release={"candidate_ids": args.candidate, "tier": args.tier or "",
+                           "release_date": args.release_date, "url": args.url, "lab": args.lab,
+                           "model": args.model, "name": args.name, "aliases": args.alias,
+                           "note": args.note} if args.action.startswith("model-release-") else None,
         )
     if args.command == "ibkr":
         return ibkr_probe()

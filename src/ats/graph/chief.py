@@ -77,7 +77,7 @@ def assemble_context(state: ChiefDecisionState) -> dict:
     read = current_read_context()
     snapshot, detail = assemble.build_chief_snapshot(
         store, at=read.cutoff if read else state.as_of, query_plan=selected_plan,
-        projection_manifest=requirements.get("manifest"))
+        projection_manifest=requirements.get("manifest"), config_refs=dr.config_refs_by_scope(plan))
     dr.attach(snapshot, requirements, detail)
     out["research_snapshot"] = snapshot.to_payload()
     if not snapshot.complete:
@@ -115,6 +115,17 @@ def assemble_context(state: ChiefDecisionState) -> dict:
                          fundamental_focus={key: plan.task_inputs.get(key) or []
                                             for key in ("event_entities", "fundamental_uncovered",
                                                         "technical_uncovered")})
+    if state.use_broker:
+        # 2026-11-26: name the collection points that are not current, first in the context (the model discounts
+        # them), at the top of the report, and — for a live cycle — in one Feishu message. Offline/test runs skip
+        # it: it reads the production collection ledger.
+        from ..runtime import input_freshness
+
+        stale = input_freshness.stale_sources(now=state.as_of)
+        if stale:
+            ctx.blocks = {input_freshness.BLOCK_TITLE: input_freshness.block(stale, now=state.as_of), **ctx.blocks}
+            if state.execute and not state.dry_run:
+                input_freshness.notify(state.cycle_id, stale, now=state.as_of)
     log.info("chief context: %s", ctx.stats())
     out.update(context_text=ctx.as_context(), context_stats=ctx.stats(),
                net_liquidation=ctx.net_liquidation, actionable_scores=[])
@@ -148,7 +159,8 @@ def chief_decide(state: ChiefDecisionState) -> dict:
     if not result.decisions:
         print("   (无行动 — 零决策)")
     return {"summary": result.summary, "decisions": result.decisions, "proposed_at": _now(),
-            "chief_reasoning": result.reasoning, "option_actions": result.option_actions}
+            "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
+            "signal_responses": result.signal_responses}
 
 
 @decision_read("risk")
@@ -183,6 +195,7 @@ def risk_gate(state: ChiefDecisionState) -> dict:
     from ..workflow.read_scope import ReadUnavailable
 
     normalization_notes, normalization_errors = [], []
+    deadline: dict = {}                     # an overnight-venue proposal's approval deadline (D2)
     try:
         if pf is None:
             raise PriceUnavailable("portfolio_snapshot_unavailable")
@@ -196,12 +209,20 @@ def risk_gate(state: ChiefDecisionState) -> dict:
         # a closed market (premarket, weekend, Friday night) is, for an event trade, still priced from the previous close
         # and deferred, and, for the daily chief, refused (blockers B9).
         venue = "overnight" if off_session and overnight_session_candidate(_now()) else "regular"
-        overnight = off_session and state.source == "pead-chief" and venue != "overnight"
+        if venue == "regular" and off_session and state.source in ("scheduled", "rehearsal"):
+            # D6: the daily Chief in the pre-market sends SMART limits allowed outside regular hours. (An event trade
+            # keeps its deferred previous-close pricing.)
+            from ..workflow.overnight_session import premarket_window
+
+            venue = "extended" if premarket_window(_now()) else venue
+        if venue != "regular":
+            deadline = _offhours_deadline(venue)
+        overnight = off_session and state.source == "pead-chief" and venue == "regular"
         slip = load_pead_global().get("schedule", {}).get("overnight_limit_slippage_pct", .5)
         decisions, normalization_notes = normalize_orders(
             decisions, cycle_id=state.cycle_id, currency=pf.base_currency if pf else "USD",
             overnight=overnight, slippage_pct=slip, venue=venue,
-            net_liquidation=pf.net_liquidation if pf else 0, skip_unquotable=venue == "overnight",
+            net_liquidation=pf.net_liquidation if pf else 0, skip_unquotable=venue != "regular",
             positions={p.symbol: p.qty for p in pf.positions if p.sec_type == "STK"})
     except (PriceUnavailable, ReadUnavailable, PermissionError) as exc:
         from ..data.execution_prices import proposal_error, proposal_hint
@@ -262,6 +283,10 @@ def risk_gate(state: ChiefDecisionState) -> dict:
     for n in risk_notes:
         print(f"   [risk] {n}")
     out: dict = {"decisions": decisions, "approved_decisions": approved,
+                 # set every round: a revision priced on the regular venue carries no overnight deadline
+                 "approval_deadline": deadline.get("approval_deadline"),
+                 "session_closes_at": deadline.get("session_closes_at"),
+                 "session_venue": deadline.get("session_venue", ""),
                  "revision_no": revision["revision_no"],
                  "revision_hash": revision["decision_hash"], "normalization_errors": [],
                  "normalization_fixable": False,
@@ -275,6 +300,11 @@ def risk_gate(state: ChiefDecisionState) -> dict:
     risk_notes = list(risk_notes) + normalization_notes
     sized = texec.size_decisions(approved)
     summary = texec.build_approval_summary(sized, risk_notes, state.source)
+    if deadline.get("approval_deadline"):
+        from ..workflow.overnight_session import deadline_line
+
+        summary = deadline_line(deadline["approval_deadline"], deadline["session_closes_at"],
+                                deadline["session_venue"]) + "\n" + summary
     if state.option_actions:
         import json
 
@@ -285,6 +315,20 @@ def risk_gate(state: ChiefDecisionState) -> dict:
                qty_by_symbol={d.symbol: q for d, q in sized},
                approval_summary=summary)
     return out
+
+
+def _offhours_deadline(venue: str) -> dict:
+    """The approval deadline of an off-hours proposal: the venue's close minus the approval window (D2, D6).
+
+    Overnight: the OVERNIGHT contract's own close (IBKR), else the exchange calendar's. Extended: that day's regular
+    close. A session neither source sees open leaves no deadline here; the quote read refuses such a session anyway."""
+    from ..workflow.overnight_session import confirmed_overnight_window, premarket_window
+
+    window = (confirmed_overnight_window if venue == "overnight" else premarket_window)(_now())
+    if window is None:
+        return {}
+    return {"approval_deadline": window.approval_deadline, "session_closes_at": window.closes_at,
+            "session_venue": venue}
 
 
 def _decision_repo():
@@ -313,7 +357,7 @@ def _revision_rationale(state: ChiefDecisionState):
     """The revision's rationale: the card summary, plus — when a Chief reasoned — the full
     reasoning, option advice and an audit of the references against this round's snapshot.
     References are recorded, never enforced: a gap is noted for review, not a refusal."""
-    if not (state.chief_reasoning or state.option_actions):
+    if not (state.chief_reasoning or state.option_actions or state.signal_responses):
         return state.summary or ""
     known = {item.get("projection_id") for item in state.research_snapshot.get("items") or []}
     cited: list[str] = []
@@ -324,6 +368,10 @@ def _revision_rationale(state: ChiefDecisionState):
         cited.extend(part)
     return {"summary": state.summary or "", "reasoning": state.chief_reasoning,
             "option_actions": state.option_actions,
+            **({"signal_responses": state.signal_responses,
+                "signal_monitor_refs": state.signal_detail.get("monitor_refs", [])} if state.signal_responses else {}),
+            **({"signal_gate_would_send_back": state.signal_detail["would_send_back"]}
+               if state.signal_detail.get("would_send_back") else {}),
             "reference_audit": {
                 "unknown": sorted({r for r in cited if r not in known}),
                 "orders_without_references": [d.symbol for d in state.decisions
@@ -465,8 +513,12 @@ def persist_decision(state: ChiefDecisionState) -> dict:
         from ..decision.snapshot import record_no_action
         from ..decision.state import CycleStatus
 
+        reason = state.summary or "无行动决策"
+        if state.signal_responses:
+            reason += "\n退出信号表态：" + "；".join(
+                f"{r.get('symbol')} {r.get('rule_id')} {r.get('response')}：{r.get('reason')}" for r in state.signal_responses)
         changed = record_no_action(
-            repo, state.cycle_id, reason=state.summary or "无行动决策",
+            repo, state.cycle_id, reason=reason,
             actor="chief", created_at=_proposed_at(state))
         if changed:
             _consume_scores(state)
@@ -546,7 +598,7 @@ def route_after_persist(state: ChiefDecisionState) -> str:
         return "review"
     if review.verdict == "approved":
         return "review"
-    if state.risk_round >= state.max_risk_rounds:
+    if state.risk_round + state.signal_rounds >= state.max_risk_rounds:
         return "manual_review"
     return "revise"
 
@@ -561,6 +613,8 @@ def chief_revise(state: ChiefDecisionState) -> dict:
     """
     from ..schemas.decision import is_increasing_action
 
+    if state.signal_gate_missing:
+        return _revise_after_signal_gate(state)
     review = state.risk_review
     if state.decide and state.use_llm and review is not None:
         from ..agents.chief import decide
@@ -573,7 +627,7 @@ def chief_revise(state: ChiefDecisionState) -> dict:
         return {"summary": result.summary, "decisions": result.decisions,
                 "approved_decisions": [], "parent_revision_no": state.revision_no or None,
                 "proposed_at": _now(), "chief_reasoning": result.reasoning,
-                "option_actions": result.option_actions,
+                "option_actions": result.option_actions, "signal_responses": result.signal_responses,
                 "risk_notes": list(state.risk_notes)
                 + [f"chief_revise: 主理人按第 {state.risk_round} 轮风控驳回重新决策"]}
     revised: list[TradeDecision] = []
@@ -599,6 +653,59 @@ def chief_revise(state: ChiefDecisionState) -> dict:
             "proposed_at": _now(), "risk_notes": notes}
 
 
+def _revise_after_signal_gate(state: ChiefDecisionState) -> dict:
+    """The response gate sent the revision back (D1). Without a model nothing can write an answer: the
+    proposal is kept and the gate stops the loop at the round limit."""
+    notes = list(state.risk_notes) + [f"signal_gate: 第 {state.signal_rounds} 次退回，" + "；".join(state.signal_gate_missing)]
+    if not (state.decide and state.use_llm):
+        return {"risk_notes": notes, "proposed_at": _now()}
+    from ..agents.chief import decide
+
+    result = decide.revise_after_signal_gate(
+        state.context_text, prior_summary=state.summary, prior_decisions=list(state.decisions),
+        missing=list(state.signal_gate_missing), cycle_id=state.cycle_id, as_of=state.as_of, use_llm=state.use_llm)
+    print(f"👔 chief {state.cycle_id} 按表态关口退回修订\n{result.summary}")
+    return {"summary": result.summary, "decisions": result.decisions, "approved_decisions": [],
+            "proposed_at": _now(), "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
+            "signal_responses": result.signal_responses, "risk_notes": notes}
+
+
+def signal_gate(state: ChiefDecisionState) -> dict:
+    """Exit-signal response gate, between the Chief and Risk (ant-decision-integration D1).
+
+    Deterministic, never rewrites the proposal, reads no model. Seeded runs (no Chief) pass through.
+    """
+    if not state.decide:
+        return {"signal_gate_missing": []}
+    from ..decision import signal_response
+
+    missing, detail = signal_response.gate(_decision_repo().store, state.research_snapshot,
+                                           state.signal_responses, [d for d in state.decisions if d.action != "hold"])
+    if not missing:
+        return {"signal_gate_missing": [], "signal_detail": detail}
+    if not signal_response.gate_enabled():
+        # record-only until the synthetic replay (task 2.3) is accepted: the revision goes on to Risk
+        log.warning("signal gate (record only) would send back %s: %s", state.cycle_id, "；".join(missing))
+        return {"signal_gate_missing": [], "signal_detail": {**detail, "would_send_back": missing},
+                "risk_notes": list(state.risk_notes) + ["signal_gate（只记录）：本会退回——" + "；".join(missing)]}
+    print("⛔ 表态关口退回：" + "；".join(missing))
+    out = {"signal_gate_missing": missing, "signal_detail": detail, "signal_rounds": state.signal_rounds + 1}
+    if state.risk_round + state.signal_rounds + 1 >= state.max_risk_rounds:
+        # the loop ends here; manual_review needs the cycle row even when Risk never ran
+        _decision_repo().create_cycle(cycle_id=state.cycle_id, trigger_source=state.source,
+                                      research_snapshot=state.research_snapshot or None,
+                                      created_at=state.as_of.isoformat())
+    return out
+
+
+def route_after_signal_gate(state: ChiefDecisionState) -> str:
+    if not state.signal_gate_missing:
+        return "risk"
+    if state.risk_round + state.signal_rounds >= state.max_risk_rounds:
+        return "manual_review"
+    return "revise"
+
+
 def _chief_failed(state: ChiefDecisionState) -> bool:
     """The model produced nothing (decide.from_context's fallback): not a decision to stand still."""
     return state.decide and state.summary.startswith("[fallback]")
@@ -608,6 +715,8 @@ def _manual_review_reason(state: ChiefDecisionState) -> str:
     """Why the loop stopped, as it actually happened."""
     if _chief_failed(state):
         return f"主理人模型调用失败：{state.summary}"
+    if state.signal_gate_missing:
+        return f"表态关口退回 {state.signal_rounds} 次后仍缺表态：" + "；".join(state.signal_gate_missing)
     if state.normalization_errors and not state.normalization_fixable:
         return "执行环境不可用，订单无法规范化：" + "；".join(state.normalization_errors)
     if not state.decisions:
@@ -712,7 +821,8 @@ def boss_review(state: ChiefDecisionState) -> dict:
                                   revision_no=state.revision_no,
                                   decision_hash=state.revision_hash,
                                   boss_revisions=state.boss_revisions,
-                                  max_boss_revisions=state.max_boss_revisions)
+                                  max_boss_revisions=state.max_boss_revisions,
+                                  approval_deadline=state.approval_deadline)
         verdict = interrupt(request.model_dump(mode="json"))
         approval = BossApproval.model_validate(verdict)
         if approval.reviewed_at is None:
@@ -752,6 +862,7 @@ def boss_revise(state: ChiefDecisionState) -> dict:
     notes = list(state.risk_notes) + [f"boss_revise: Boss 意见「{note}」，主理人重新修订"]
     return {"summary": result.summary or state.summary, "decisions": result.decisions,
             "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
+            "signal_responses": result.signal_responses,
             "approved_decisions": [], "approval": None,
             "parent_revision_no": state.revision_no or None,
             "boss_revisions": state.boss_revisions + 1, "proposed_at": _now(),
@@ -772,6 +883,23 @@ def trader(state: ChiefDecisionState) -> dict:
         approval is not None and approval.status == "approved") else []
     sized_all = [(d, d.qty or 0.0)
                  for d in state.approved_decisions]
+
+    from ..workflow.overnight_session import deadline_rejection
+
+    late = deadline_rejection(state.approval_deadline, approval.reviewed_at or _now()) if approved else None
+    if late:
+        # overnight-session-scheduling D2: an approval after the deadline leaves too little of the session for the
+        # orders to work. Refused, never sent; the next Chief cycle re-decides (a fresh approval is a new cycle).
+        from ..schemas.memory import TradeLogEntry
+
+        print(f"🚫 {late}")
+        entries = [TradeLogEntry(order_id="", cycle_id=state.cycle_id, symbol=d.symbol, action=d.action,
+                                 qty=d.qty or 0.0, status="rejected", revision_no=state.revision_no or 0,
+                                 decision_hash=state.revision_hash or "", submitted_at=_now(),
+                                 rationale=d.rationale, error=late)
+                   for d in approved]
+        return {"order_results": entries, "gate_outcome": "refused", "gate_rejections": [late],
+                "authorization": None}
 
     if state.dry_run or not approved:
         print(f"→ {approval.status}: no orders placed (dry_run={state.dry_run})")
@@ -990,7 +1118,7 @@ def build_chief_graph(checkpointer=None):
     for name, fn in [
         ("assemble_context", assemble_context), ("chief_decide", chief_decide),
         ("risk_gate", risk_gate), ("persist_decision", persist_decision),
-        ("chief_revise", chief_revise), ("manual_review", manual_review),
+        ("chief_revise", chief_revise), ("manual_review", manual_review), ("signal_gate", signal_gate),
         ("boss_review", boss_review), ("boss_revise", boss_revise), ("trader", trader), ("persist", persist),
     ]:
         g.add_node(name, fn)
@@ -998,16 +1126,18 @@ def build_chief_graph(checkpointer=None):
     g.add_edge(START, "assemble_context")
     g.add_conditional_edges("assemble_context", route_after_assemble,
                             {"decide": "chief_decide", "end": END})
-    g.add_edge("chief_decide", "risk_gate")
+    g.add_edge("chief_decide", "signal_gate")
+    g.add_conditional_edges("signal_gate", route_after_signal_gate,
+                            {"risk": "risk_gate", "revise": "chief_revise", "manual_review": "manual_review"})
     g.add_edge("risk_gate", "persist_decision")
     g.add_conditional_edges("persist_decision", route_after_persist,
                             {"review": "boss_review", "revise": "chief_revise",
                              "manual_review": "manual_review", "end": END})
-    g.add_edge("chief_revise", "risk_gate")     # bounded by max_risk_rounds
+    g.add_edge("chief_revise", "signal_gate")   # bounded by max_risk_rounds (gate send-backs count too)
     g.add_edge("manual_review", END)
     g.add_conditional_edges("boss_review", route_after_review,
                             {"revise": "boss_revise", "trader": "trader"})
-    g.add_edge("boss_revise", "risk_gate")      # bounded by max_boss_revisions
+    g.add_edge("boss_revise", "signal_gate")    # bounded by max_boss_revisions
     g.add_conditional_edges("trader", route_after_trader,
                             {"risk_gate": "risk_gate", "persist": "persist", "manual_review": "manual_review"})
     g.add_edge("persist", END)

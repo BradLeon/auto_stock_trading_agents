@@ -34,7 +34,8 @@ def _no_network(monkeypatch):
 
 def test_instrument_registry_places_the_named_holdings():
     reg = load_instrument_risk_registry()
-    assert reg.resolve("GOOG").layer_key == "L2_cloud"
+    # 2026-12-07: GOOG is split by business line (l1-model-layer-coverage 3.2), no longer L2 only.
+    assert reg.resolve("GOOG").layer_split == {"L1_app": 0.3, "L2_cloud": 0.5, "L5_chip_design": 0.2}
     assert reg.resolve("DRAM").layer_key == "L6_memory"
     assert reg.resolve("FORM").layer_key == "L8_equipment"
     nvdx, skuu = reg.resolve("NVDX"), reg.resolve("SKUU")
@@ -47,12 +48,13 @@ def test_holdings_land_in_the_layers_the_user_named():
               _pos("FORM", 30_000), _pos("NVDA", 30_000)])
     review = risk_assess.assess(pf)
     layer_of = {s.symbol: s.layer for s in review.symbol_layers}
-    assert layer_of == {"GOOG": "L2_cloud", "DRAM": "L6_memory", "SKUU": "L6_memory", "NVDX": "L5_chip_design",
+    assert layer_of == {"GOOG": "L1_app+L2_cloud+L5_chip_design", "DRAM": "L6_memory", "SKUU": "L6_memory", "NVDX": "L5_chip_design",
                         "FORM": "L8_equipment", "NVDA": "L5_chip_design"}
     weights = {c.key: c.weight for c in review.chain_layers}
-    assert weights["L5_chip_design"] == pytest.approx(0.03 + 0.04)       # NVDA + NVDX at 2x
+    assert weights["L5_chip_design"] == pytest.approx(0.03 + 0.04 + 0.01)  # NVDA + NVDX at 2x + GOOG 20%
     assert weights["L6_memory"] == pytest.approx(0.04 + 0.02)            # DRAM + SKUU at 2x
-    assert "L1_app" not in weights                                        # GOOG is counted in L2 only
+    assert weights["L1_app"] == pytest.approx(0.015)                     # GOOG 5% × 30% (Gemini)
+    assert weights["L2_cloud"] == pytest.approx(0.025)                   # GOOG 5% × 50% (GCP)
     nvda = next(e for e in review.economic_exposures if e.economic_entity == "NVDA")
     assert nvda.net_delta_weight == pytest.approx(0.07)                  # one entity, true exposure
 

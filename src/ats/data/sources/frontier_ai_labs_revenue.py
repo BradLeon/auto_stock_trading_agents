@@ -34,6 +34,7 @@ import json
 import re
 import time
 from pathlib import Path
+from urllib.parse import quote as url_quote
 from typing import Any, Callable, Iterable, Sequence
 
 from ..core.structured_models import (
@@ -104,8 +105,9 @@ TICKERTRENDS_DEFAULT_SEED_FILENAME = (
 # one post each); nothing behind a login or paywall is touched.
 TICKERTRENDS_NOTES_PARSER_VERSION = "tickertrends_notes/v1"
 TICKERTRENDS_NOTES_START = "2026-07-01"
-TICKERTRENDS_ARCHIVE_TEMPLATE = (
-    "https://blog.tickertrends.io/api/v1/archive?sort=new&limit={limit}&offset={offset}")
+# 2026-12-04: the archive API dropped `offset` (400 "Invalid value") and answers {"posts": [...], "nextCursor": ...};
+# the next page is asked for with that cursor.
+TICKERTRENDS_ARCHIVE_TEMPLATE = "https://blog.tickertrends.io/api/v1/archive?sort=new&limit={limit}"
 TICKERTRENDS_ARCHIVE_PAGE_SIZE = 20
 TICKERTRENDS_ARCHIVE_MAX_PAGES = 6
 TICKERTRENDS_FETCH_ATTEMPTS = 3
@@ -696,6 +698,9 @@ def build_candidate(*, match_literal: str, match_start: int, before: str, after:
         # "from $5.7B in Q1 to $6.7B in Q2" are quarterly figures. Read as the year they collide in one annual cell
         # (the quality gate quarantined the second one every run) and, worse, a quarter would be stored as a year.
         reasons.append("quarterly_figure_not_annual")
+    if period_basis == "annual" and re.search(r"\b(?:first|second)[- ]half\b|\bH[12]\b|\b[12]H\b", after[:64], re.I):
+        # "$16.3B in recognized revenue in the first half of 2026" is six months, not the year 2026.
+        reasons.append("half_year_figure_not_annual")
     identity = classify_identity(window, row_type=row_type)
     metric_id = classify_metric(
         window, period_basis=period_basis, row_type=row_type,
@@ -1295,6 +1300,21 @@ def merge_duplicate_candidates(candidates: Sequence[RevenueCandidate]
 # Adapters
 # --------------------------------------------------------------------------- #
 
+def latest_observed_period(candidates: Iterable[RevenueCandidate], today: str) -> str:
+    """The newest period the pages report something about, for the dashboard's "data period".
+
+    A forward projection (Sacra writes one for 2030) and a part year labelled as a realized year are not data of
+    that period, so neither counts; periods are ordered by the day they end, because their labels do not sort
+    (day, month, quarter, year).
+    """
+    seen = [(item.period_end, item.period) for item in candidates
+            if item.accepted and item.period and item.period_start and item.period_start <= today
+            and item.metric_id != METRIC_FORWARD_PROJECTION
+            and not (item.period_basis == "annual" and item.metric_id == METRIC_TRAILING_REVENUE
+                     and item.period_end > today)]
+    return max(seen)[1] if seen else ""
+
+
 class SacraPublicCompanyProfilesAdapter:
     """Read-only periodic discovery over the two registered Sacra public pages."""
 
@@ -1384,7 +1404,7 @@ class SacraPublicCompanyProfilesAdapter:
         candidates: list[ReleaseCandidate] = []
         failures: list[AdapterFailure] = []
         diagnostics: list[dict[str, Any]] = []
-        latest_period = ""
+        observed: list[RevenueCandidate] = []
         identity_parts: list[str] = []
         for page in self.pages:
             slug = page["slug"]
@@ -1398,7 +1418,7 @@ class SacraPublicCompanyProfilesAdapter:
             per_page = next(iter(report.get("per_page") or []), {})
             periods = [item.period for item in page_candidates if item.period]
             page_period = max(periods, default="") if periods else ""
-            latest_period = max(latest_period, page_period)
+            observed.extend(page_candidates)
             digest = per_page.get("content_sha256", "")
             identity = f"sacra:{slug}:{page_period}:{digest}"
             identity_parts.append(identity)
@@ -1428,7 +1448,8 @@ class SacraPublicCompanyProfilesAdapter:
             source_id=request.source_id, dataset_id=request.dataset_id,
             checked_at=checked_at, status=status,
             latest_upstream_identity="SACRA:" + _sha256("|".join(sorted(identity_parts)))[:24],
-            latest_available_period=latest_period, candidates=candidates,
+            latest_available_period=latest_observed_period(observed, checked_at.date().isoformat()),
+            candidates=candidates,
             diagnostics={"pages": diagnostics,
                          "browser_snapshots_used": self.browser_snapshots_used,
                          "chart_reading_note": CHART_READING_PROHIBITED})
@@ -1455,13 +1476,16 @@ class SacraPublicCompanyProfilesAdapter:
             per_page = next(iter(report.get("per_page") or []), {})
             diagnostics.extend(report.get("diagnostics") or [])
             for candidate in page_candidates:
-                if candidate.accepted:
+                # Realized revenue of a year that has not ended cannot exist: it is a part year read as the year.
+                unfinished = (candidate.period_basis == "annual" and candidate.metric_id == METRIC_TRAILING_REVENUE
+                              and candidate.period_end > fetched_at.date().isoformat())
+                if candidate.accepted and not unfinished:
                     records.append(candidate.as_native_record())
                 else:
                     rejected.append({
                         "entity_id": candidate.entity_id, "period": candidate.period,
                         "value": candidate.value, "slice_key": candidate.slice_key,
-                        "reason_codes": list(candidate.diagnostics),
+                        "reason_codes": [*candidate.diagnostics, *(["realized_year_not_finished"] if unfinished else [])],
                         "raw_quote": candidate.raw_quote[:200]})
             admitted, quarantined = partition_admissible_records(records)
             if quarantined:
@@ -1642,17 +1666,21 @@ class TickerTrendsPublicResearchAdapter:
 
     def _live_notes(self) -> list[dict[str, Any]]:
         entries: dict[str, dict[str, Any]] = {}
-        for page in range(TICKERTRENDS_ARCHIVE_MAX_PAGES):
-            url = TICKERTRENDS_ARCHIVE_TEMPLATE.format(
-                limit=TICKERTRENDS_ARCHIVE_PAGE_SIZE, offset=page * TICKERTRENDS_ARCHIVE_PAGE_SIZE)
-            listing = json.loads(self._get_text_with_retry(url, check=self._json_check(url)))
+        cursor = ""
+        for _page in range(TICKERTRENDS_ARCHIVE_MAX_PAGES):
+            url = TICKERTRENDS_ARCHIVE_TEMPLATE.format(limit=TICKERTRENDS_ARCHIVE_PAGE_SIZE)
+            if cursor:
+                url += "&cursor=" + url_quote(cursor, safe="")
+            page = json.loads(self._get_text_with_retry(url, check=self._json_check(url)))
+            listing = page.get("posts") if isinstance(page, dict) else None
             if not isinstance(listing, list):
                 raise ConnectionError(f"tickertrends_archive_unexpected:{url}")
             for entry in listing:
                 if isinstance(entry, dict) and entry.get("slug"):
                     entries.setdefault(str(entry["slug"]), entry)
             oldest = str(listing[-1].get("post_date") or "")[:10] if listing else ""
-            if len(listing) < TICKERTRENDS_ARCHIVE_PAGE_SIZE or oldest < TICKERTRENDS_NOTES_START:
+            cursor = str(page.get("nextCursor") or "")
+            if not cursor or not listing or oldest < TICKERTRENDS_NOTES_START:
                 break
         articles: list[dict[str, Any]] = []
         for slug, entry in entries.items():
@@ -1734,20 +1762,17 @@ class TickerTrendsPublicResearchAdapter:
                       "payload_origin": self.payload_origin,
                       "parser_version": self.parser_version,
                       "methodology_regime": METHODOLOGY_REGIME_THIRD_PARTY_ESTIMATE})]
-        latest_end = max((item.period_end for item in candidates
-                          if item.accepted and item.period == latest_period), default="")
+        observed = list(candidates)
         summaries = [summary]
         identities = [identity]
         for note, note_candidates, note_summary in self._parsed_notes(request):
             summaries.append(note_summary)
+            observed.extend(note_candidates)
             accepted = [item for item in note_candidates if item.accepted]
             if not accepted:
                 continue  # a note without a usable figure is diagnosed, not announced as a release
             newest = max(accepted, key=lambda item: (item.period_end, item.period))
             note_period = newest.period
-            # periods come in three shapes (day, month, quarter); order them by the day they end, not as text
-            if (newest.period_end, note_period) > (latest_end, latest_period):
-                latest_end, latest_period = newest.period_end, note_period
             note_identity = (f"tickertrends:{note_summary['slug']}:{note_period}:"
                              f"{note_summary['semantic_fingerprint']}")
             identities.append(note_identity)
@@ -1780,7 +1805,7 @@ class TickerTrendsPublicResearchAdapter:
             status=(DiscoveryStatus.PARTIAL if failures
                     else DiscoveryStatus.NEW_RELEASE),
             latest_upstream_identity=upstream_identity,
-            latest_available_period=latest_period,
+            latest_available_period=latest_observed_period(observed, checked_at.date().isoformat()),
             candidates=release_candidates,
             diagnostics={"per_page": summaries,
                          "payload_origin": self.payload_origin,

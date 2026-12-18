@@ -139,6 +139,26 @@ class TradeDecision(BaseModel):
     invalidation: str = Field("", description="what observation would falsify this thesis")
 
 
+class SignalResponse(BaseModel):
+    """The Chief's answer to one actionable exit signal of a holding-thesis monitor (ant-decision-integration D2).
+
+    `propose`: clearing the position in the same revision (sell, target_weight 0) carries it out. `decline`: `reason` says which
+    evidence makes the signal not worth acting on. Optional on the decision: old decisions validate unchanged.
+    """
+
+    symbol: str = Field(description="holding the signal is about, e.g. ANT")
+    rule_id: str = Field(description="exit rule id that holds, e.g. E1")
+    response: Literal["propose", "decline"] = Field(
+        description="propose = clear the position in this revision (sell, target_weight 0); decline = written reason not to act")
+    reason: str = Field("", description="decline: which evidence says the signal should not be acted on; "
+                                        "propose: one line on the order")
+
+    @field_validator("symbol")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.strip().upper()
+
+
 class BossApproval(BaseModel):
     """Human-in-the-loop verdict injected via interrupt resume."""
 

@@ -59,6 +59,7 @@ ALLOWED_CROSS_ROLE_READS: dict[str, tuple[str, ...]] = {
     "chief": ("layer_analysis", "information_brief", "sector_allocation",
               "fundamental_expectation_update", "fundamental_event_review",
               "fundamental_material_review",          # event-impact-routing: optional category
+              "thesis_monitor",                       # ant-decision-integration: optional category
               "macro_review", "technical_review"),
 }
 
@@ -73,6 +74,7 @@ OWNED_PROJECTION_ROLES: dict[str, tuple[str, ...]] = {
                             "fundamental_material_review", "fundamental_risk_register"),   # event-impact-routing
     "macro_analyst": ("macro_review",),
     "technical_analyst": ("technical_review",),
+    "thesis_monitor": ("thesis_monitor",),                      # ant-thesis-monitor：只读自己的上一期
 }
 
 # Projection readers: calls through which one role can consume another's output.

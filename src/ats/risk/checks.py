@@ -52,6 +52,11 @@ def ruleset_version() -> str:
 
     ruleset = inputs.rules()
     body = ruleset.limits.model_dump_json() + "\n" + ruleset.policy.model_dump_json()
+    # The instrument registry is part of what a verdict depends on (layer attribution, proxy beta and
+    # cluster: ant-decision-integration D5), so a change to it is a new ruleset. Hashed only when it
+    # declares something: an empty registry keeps the digest every earlier review recorded.
+    if ruleset.instruments.instruments:
+        body += "\n" + ruleset.instruments.model_dump_json()
     return "risk-" + hashlib.sha1(body.encode()).hexdigest()[:12]
 
 
@@ -110,6 +115,28 @@ def _order_cap_boundary(rc, decision: TradeDecision) -> float | None:
     return rc.max_single_order_usd
 
 
+#: D4/D6 (overnight-session-scheduling): an overnight or extended-hours order may not exceed this many times the top-of-book amount on
+#: the side it takes (the ask for a buy, the bid for a sale).
+OVERNIGHT_BOOK_MULTIPLE = 5
+
+
+def _overnight_book_boundary(decision: TradeDecision) -> float | None:
+    """Max notional the overnight book supports, from the quote the order was normalized on; None off that venue.
+
+    Returns 0.0 when the quote carries no book size: the depth cannot be judged, so nothing may pass it."""
+    from ..schemas.decision import action_direction
+
+    basis = decision.execution_basis or {}
+    if basis.get("venue") not in ("overnight", "extended"):
+        return None
+    quote = basis.get("quote") or {}
+    side = ("ask_size", "ask") if action_direction(decision.action) > 0 else ("bid_size", "bid")
+    size, price = quote.get(side[0]), quote.get(side[1])
+    if not size or not price or size <= 0 or price <= 0:
+        return 0.0
+    return float(size) * float(price) * OVERNIGHT_BOOK_MULTIPLE
+
+
 def _event_notional_boundary(decision: TradeDecision, portfolio: PortfolioSnapshot,
                              rc, event_data: dict[str, dict]) -> float | None:
     """Max notional the event-loss budget accepts for an increasing order."""
@@ -128,6 +155,23 @@ def _event_notional_boundary(decision: TradeDecision, portfolio: PortfolioSnapsh
         return None
     return (rc.max_event_loss_pct * 100.0 / (em * meta.exposure_multiplier)
             * portfolio.net_liquidation)
+
+
+# --------------------------------------------------------------------------- #
+# Event windows (ant-decision-integration D4)
+# --------------------------------------------------------------------------- #
+def active_lockups(policy, registry, day) -> dict[str, list]:
+    """{economic entity: [lock-up windows covering `day`]} from the ruleset."""
+    out: dict[str, list] = {}
+    for symbol, windows in (policy.event_windows or {}).items():
+        hits = [w for w in windows.lockups if w.covers(day)]
+        if hits:
+            out.setdefault(registry.resolve(symbol).economic_entity, []).extend(hits)
+    return out
+
+
+def _entity_weight(review: RiskReview, entity: str) -> float:
+    return next((e.net_delta_weight for e in review.economic_exposures if e.economic_entity == entity), 0.0)
 
 
 # --------------------------------------------------------------------------- #
@@ -196,6 +240,7 @@ def review_revision(
 
     before_metrics = _metrics(working_review)
     quote_stamps = []
+    lockups = active_lockups(policy, ruleset.instruments, risk_assess.review_day())
 
     for decision in orders:
         sym = decision.symbol
@@ -248,6 +293,20 @@ def review_revision(
             _reject(sym, action, ["fundamental_uncovered: 无新近基本面研究，只允许持有或减仓"])
             continue
 
+        # A buy of the locked name itself is refused here, before any cap: a cap boundary would only invite a
+        # smaller buy the window refuses anyway. Indirect additions (options, wrappers) are caught on the
+        # merged consequence below.
+        direct = lockups.get(ruleset.instruments.resolve(sym).economic_entity)
+        if direct and is_increasing_action(decision.action):
+            entity = ruleset.instruments.resolve(sym).economic_entity
+            for w in direct:
+                violations.append(RiskViolation(
+                    rule_id="lockup_window", entity=entity, severity="hard",
+                    detail=f"{entity} 解禁窗口 {w.start} 至 {w.end}（解禁日 {w.date}）：窗口内不得增加该标的敞口"))
+            _reject(sym, action, [f"lockup_window: {entity} 解禁窗口 {w.start} 至 {w.end}，不得增加敞口"
+                                  for w in direct])
+            continue
+
         # Cap boundaries: report, never rewrite. The binding rule is whichever
         # boundary is tighter.
         if decision.notional_usd is None and decision.qty:
@@ -273,12 +332,18 @@ def review_revision(
                     update={"notional_usd": abs(decision.qty) * float(px)})
         cap = _order_cap_boundary(rc, decision) if apply_caps else None
         event_cap = _event_notional_boundary(decision, working_pf, rc, event_data)
-        binding = [c for c in (cap, event_cap) if c is not None]
+        # D4: on the overnight venue the single-order cap is also bounded by the book; same boundary path.
+        book_cap = _overnight_book_boundary(decision) if apply_caps else None
+        binding = [c for c in (cap, event_cap, book_cap) if c is not None]
         max_allowed = min(binding) if binding else None
         if (max_allowed is not None and decision.notional_usd is not None
                 and decision.notional_usd > max_allowed):
-            if event_cap is not None and event_cap <= (cap if cap is not None else float("inf")):
+            inf = float("inf")
+            if event_cap is not None and event_cap <= min(cap if cap is not None else inf,
+                                                          book_cap if book_cap is not None else inf):
                 rule_id, limit = "max_event_loss_pct", event_cap
+            elif book_cap is not None and book_cap < (cap if cap is not None else inf):
+                rule_id, limit = "overnight_book_depth", book_cap
             else:
                 rule_id, limit = "max_single_order_usd", cap
             violations.append(RiskViolation(
@@ -303,6 +368,19 @@ def review_revision(
         risk_assess.enrich_options(post_pf)
         post_review = risk_assess.assess(
             post_pf, sector=sector, event_data=event_data)
+        # A lock-up window refuses any order that leaves the entity's NET economic exposure higher than
+        # before: shares, calls, sold puts and leveraged wrappers mapped to it alike. Reducing is untouched.
+        locked = [(entity, w) for entity, windows in lockups.items() for w in windows
+                  if _entity_weight(post_review, entity) > _entity_weight(working_review, entity) + 1e-9]
+        if locked:
+            for entity, w in locked:
+                violations.append(RiskViolation(
+                    rule_id="lockup_window", entity=entity, severity="hard",
+                    actual=f"{_entity_weight(working_review, entity):.2%}→{_entity_weight(post_review, entity):.2%}",
+                    detail=f"{entity} 解禁窗口 {w.start} 至 {w.end}（解禁日 {w.date}）：窗口内不得增加该标的敞口"))
+            _reject(sym, action, [f"lockup_window: {e} 解禁窗口 {w.start} 至 {w.end}，不得增加敞口"
+                                  for e, w in locked])
+            continue
         verdict = marginal.compare(sym, working_review, post_review, rc, policy)
         if not verdict.allowed:
             violation_count_before = len(violations)
@@ -411,14 +489,20 @@ def _override_directive(review: RiskReview, state: str) -> RiskDirective:
 
 def _layer_increment_boundary(layer_key: str, post_review: RiskReview,
                               decision: TradeDecision) -> float | None:
-    """Max notional this order could have while keeping the layer under its cap."""
+    """Max notional this order could have while keeping the layer under its cap.
+
+    An instrument split across layers (risk.yaml `layer_split`) adds only its fraction to this layer, so the
+    notional that fills the remaining room is that room divided by the fraction."""
     layer = next((l for l in post_review.chain_layers if l.key == layer_key), None)
     if layer is None or layer.cap is None or not post_review.net_liquidation \
             or not layer.cap:
         return None
-    order_weight = (decision.notional_usd or 0.0) / post_review.net_liquidation
+    row = next((sl for sl in post_review.symbol_layers
+                if sl.symbol == decision.symbol and sl.sec_type != "OPT"), None)
+    fraction = (row.split.get(layer_key, 0.0) if row and row.split else 1.0) or 1.0
+    order_weight = (decision.notional_usd or 0.0) / post_review.net_liquidation * fraction
     pre_weight = layer.weight - order_weight
-    return max((layer.cap - pre_weight) * post_review.net_liquidation, 0.0)
+    return max((layer.cap - pre_weight) / fraction * post_review.net_liquidation, 0.0)
 
 
 def _cluster_increment_boundary(post_review: RiskReview, decision: TradeDecision,

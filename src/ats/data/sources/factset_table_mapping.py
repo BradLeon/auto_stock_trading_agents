@@ -9,7 +9,9 @@ from .factset_contracts import CellEvidence, SectorCandidate
 def _legend(text: str) -> str:
     # Tesseract can attach a colour swatch to the first printed legend word.
     # Match against a closed semantic vocabulary; never change numeric tokens.
-    value = re.sub(r'^[|=■▪●\s]+', '', text).strip().lower()
+    # 2026-12-04: the dark swatch before "Q326" was read as "#" ("| #Q326"), which left the current-quarter
+    # net margin row unmapped and the Information Technology group unpublished.
+    value = re.sub(r'^[|=■▪●#\s]+', '', text).strip().lower()
     known = {'below', 'in-line', 'above', 'down %', 'none %', 'up %',
              'international', 'united states', 'positive', 'negative',
              'fwd p/e', '5-yr avg.', '10-yr avg.', 'buy', 'hold', 'sell',

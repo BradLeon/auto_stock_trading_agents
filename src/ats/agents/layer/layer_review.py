@@ -84,6 +84,10 @@ def build_context(cfg: SectorConfig, layer, *, basket=None, prior: LayerVerdict 
             "与「本层无命题」不同。状态判断取 steady、confidence ≤0.3，并说明是证据缺失。"))
         if relative_block:
             parts.append(relative_block)
+        if getattr(layer, "reading_ledger", ""):
+            from ...data.products.l1_reading_ledger import ledger_block
+
+            parts.append(ledger_block(layer.reading_ledger))
 
     notes = list(dict.fromkeys(layer.structure_notes.values()))
     if notes:
@@ -114,6 +118,11 @@ def build_context(cfg: SectorConfig, layer, *, basket=None, prior: LayerVerdict 
 
 
 def _basket_block(layer, basket) -> str:
+    if getattr(layer, "name_ranking", "financial") == "evidence_readings":
+        # 12-08: this layer's members have no comparable financials; their relative strength is the cross-section
+        # claim's per-name readings (in the claim evidence above), and the sector allocation ranks by those.
+        return ("## 截面排名\n本层**不用财务截面排名**（成员缺可比财务：新上市未出财报、未上市、或财务混合多项业务）。"
+                "层内相对强弱以截面命题的逐家读数为准（见命题证据）；给个股判断时引用那些读数，不要引用财务名次。")
     if not basket.rows or not basket.cross_section_applicable:
         names = "、".join(r.symbol for r in basket.rows)
         return ("## 截面排名\n"
@@ -239,10 +248,15 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
     assessments = [a for a in (assessments or []) if getattr(a, "layer", layer.key) in ("", layer.key)
                    and getattr(claims.get(a.claim_id), "kind", "") != "risk"]
     members = [t.symbol.upper() for t in layer.tickers]
+    # 5.0 (12-08): evidence is keyed by the company (ANTHROPIC), the roster by the security (ANT). Without this map
+    # a member whose ledger name differs never matched its own readings and always showed "no evidence".
+    from ...config import ledger_entity
+
+    member_of = {ledger_entity(m).upper(): m for m in members}
     witnesses = []
     for claim in layer.claims:
         for w in claim.witnesses:
-            sym = w.entity.upper()
+            sym = member_of.get(w.entity.upper(), w.entity.upper())
             if sym not in members and sym not in witnesses:
                 witnesses.append(sym)
     entities = ([{"symbol": m, "role": "member"} for m in members]
@@ -251,7 +265,7 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
     readings: dict[str, dict] = {}
     for a in assessments:
         for r in getattr(a, "entity_readings", None) or []:
-            sym = r.entity.upper()
+            sym = member_of.get(r.entity.upper(), r.entity.upper())
             row = readings.setdefault(sym, {"claims": [], "best": None})
             row["claims"].append(a.claim_id)
             key = (_STANDING_RANK.get(r.standing, 0), _BASIS_RANK.get(r.basis, 0), r.evidence_clusters)
@@ -288,7 +302,8 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
     gaps = []
     if not verdict.has_claims:
         gaps.append("本层没有声明命题（配置缺口）")
-    if not verdict.cross_section_applicable:
+    evidence_ranked = getattr(layer, "name_ranking", "financial") == "evidence_readings"
+    if not verdict.cross_section_applicable and not (evidence_ranked and readings):
         gaps.append("本层可比样本不足，没有层内排序")
     event_fields = dict(getattr(verdict, "event_fields", None) or {})
     gaps += list(event_fields.pop("gaps", []))
@@ -296,9 +311,17 @@ def projection_extras(layer, verdict: LayerVerdict, assessments=None) -> dict:
               "reversal_triggers": list(verdict.reversal_triggers)[:6], "entities": entities,
               "cross_section": cross, "common_evidence": common[:8], "divergent_evidence": divergent[:8],
               "gaps": gaps, **event_fields}
+    calls = list(getattr(verdict, "name_calls", None) or [])
+    if calls:
+        # D5: the sector step sizes a member without a financial cross-section from this call.
+        extras["name_calls"] = [{"symbol": c.symbol, "subgroup": c.subgroup, "stance": c.stance,
+                                 "rationale": (c.rationale or "")[:300],
+                                 "self_reported_only": bool(c.self_reported_only)} for c in calls]
     if readings:
         extras["cross_section_basis"] = "evidence_readings"
-        extras["cross_section_coverage"] = f"{len(readings)}/{len(members)} members read" if members else ""
+        # Members only: a cohort peer that is not on the roster (OpenAI) is read but is not a member.
+        read = sum(1 for m in members if m in readings)
+        extras["cross_section_coverage"] = f"{read}/{len(members)} members read" if members else ""
     return extras
 
 

@@ -247,3 +247,28 @@ def recent_fills(store, limit: int = 5) -> list[dict]:
 def performance_history(store, *, limit: int = 250) -> list:
     """Risk performance history, via the Internal State layer (task 6.5)."""
     return store.performance_history(limit=limit)
+
+
+def daily_nlv_series(store, *, account_id: str = "", start_date: str | None = None,
+                     end_date: str | None = None, include_missing: bool = False) -> list[dict]:
+    """Daily closing NLV series, via the Internal State layer (account-allocation-layer D8)."""
+    from ..trader import daily_nlv
+
+    return daily_nlv.daily_nlv_series(
+        store, account_id=account_id, start_date=start_date,
+        end_date=end_date, include_missing=include_missing,
+    )
+
+
+def daily_nlv_summary(store, *, as_of_date: str | None = None, window_days: int = 364,
+                      account_id: str = "", current_nlv_override: float | None = None,
+                      floor_start_date: str | None = None) -> dict:
+    """52-week peak closing NLV, current drawdown (unadjusted for cash flows), and cash-flow flag."""
+    from ..trader import daily_nlv
+
+    td = as_of_date or daily_nlv.latest_trading_date_et()
+    return daily_nlv.rolling_peak_and_drawdown(
+        store, as_of_date=td, window_days=window_days,
+        account_id=account_id, current_nlv_override=current_nlv_override,
+        floor_start_date=floor_start_date,
+    )

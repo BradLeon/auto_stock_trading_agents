@@ -1,0 +1,99 @@
+# 账户层资产配置政策（由用户维护；系统不会自行改写本文件）
+#
+# 口径说明：
+# - 三层比例（核心 QQQ 30%、防御 20%、个股卫星 50%）为 Market Value（市值/资金占用）目标与上限，
+#   不限制使用期权或杠杆工具：买入期权按权利金市值，卖出看跌期权按行权资金×BSM 到期 ITM 概率，
+#   备兑卖出看涨期权记 0，裸卖看涨期权按 max(K,S)×|qty|×乘数×BSM 到期 ITM 概率。
+# - 叠加期权（有符号 delta：Buy Call / Sell Put 为正敞口，Sell Call / Buy Put 为负敞口）与杠杆 ETF
+#   后的真实经济敞口受独立上限约束（并与 config/risk.yaml max_gross_leverage=2.0 同步）：
+#   防御 20%（1x，禁杠杆/期权）、核心 QQQ 90%×λ_C（最多 3x）、个股卫星 100%×λ_S（最多 2x）、
+#   账户总真实敞口 min(200%, 20% + U_C_exp + U_S_exp, 20% + 180%×λ_f)。
+# - 方案 1A 策略变种说明（2026-12-19 实盘 22 年回测后定稿）：
+#   1) 波动率目标由「静态 12%」改为「分仓动态过去 52 周波动率中位数」（target_mode: rolling_median_52w）：
+#      初版静态 12% 对应 15% 满仓门槛，但 2004-2026 历史中 QQQ 20 日波动中位数为 16.4%、AI/半导体成长股卫星
+#      中位数高达 24.1%（仅 8.9% 交易日 <= 15%），静态 12% 会把成长股卫星长期砍成半仓（CAGR 13.7%）。
+#      改为直接比 λ_v,k = min(1, σ_med,k / σ_k) 后，常态波动满仓、仅在波动超过自身 52 周中位数时平滑缩仓，
+#      22 年回测年化提升至 20.8%、夏普 0.99、最大回撤 -30.9%（对比无控制 21.4% / -56.8%）。
+#      保留 target_mode: static 与 target_annual_* 仅作 12-09 静态基线复现兼容。
+#   2) 回撤地板由 20% 放宽至 30%（floor.ratio: 0.70, multiplier: 5.0）：
+#      回撤 <= 16.7% 保持 λ_f = 1.0 不干扰成长股正常回调，16.7% -> 30% 平滑降仓，将 2008/2022 熊市回撤腰斩。
+#   3) 新增地板起始锚定日 floor.start_date: "2026-12-18"（仅作用于配置层 CPPI 地板，不放宽风控 L4 52 周护栏）：
+#      防止策略在账户已回撤 -18.7% 时刚启动即触发 CPPI 底部锁仓（Cash Lock）；未满 52 周取 [start_date, today]
+#      最高收盘 NLV，满 52 周（2027-12-18 起）无缝自动切换为滚动 52 周高点。
+# - 改动治理（D10）：收紧立即生效；放宽须满冷静期（48h）且当前回撤不超过放宽禁止阈值（10%）；
+#   无法判定方向或一升一降按放宽处理；改动必须填写 change_reason。
+
+schema_version: 1
+
+# 运行模式：shadow（影子模式，仅出计划/日报与假想驳回，不拦单）| enforce（强制模式）
+mode: shadow
+
+# 每次修改政策时必须填写理由（空理由不会生效）
+change_reason: "方案 1A 策略变种（2026-12-19）：30/20/50 市值比例与双口径分层杠杆（防1x/核3x/卫2x/总200%）；波动目标改为分仓动态过去 52 周波动中位数 λ_v=min(1,σ_med/σ)；回撤地板调至 30%（ratio=0.70）并从 2026-12-18 起锚定防启动锁仓；初始影子模式"
+
+# 三层市值目标比例（合计必须为 1.0）
+targets:
+  core: 0.30
+  defensive: 0.20
+  satellite: 0.50
+
+# 防御层内部标的固定比例（合计必须为 1.0；机械再平衡，不交主理人取舍）
+defensive_weights:
+  IEF: 0.50
+  GLD: 0.50
+
+# 各层允许最大杠杆倍数与账户总真实经济敞口上限（λ = 1 满仓口径）
+exposure_limits:
+  max_leverage_defensive: 1.0      # 防御层 20% × 1 = 20%，不允许加杠杆
+  max_leverage_core: 3.0           # 核心 QQQ 30% × 3 = 90%
+  max_leverage_satellite: 2.0      # 个股卫星 50% × 2 = 100%
+  max_total_exposure: 2.00         # 账户总真实敞口上限 200%（随 λ 缩放：20% + 180% × λ）
+  allow_defensive_leverage: false  # 防御层禁止杠杆 ETF 与期权
+
+# 三个带
+bands:
+  structural_band_rel: 0.10        # ① 结构带（相对偏离 10%，管市值比例）
+  execution_band_pp: 0.10          # ② 敞口执行带（净值 10 个百分点，用户 12-09 定）
+  risk_tolerance_pp: 0.02          # ③ 风控容差（净值 2 个百分点）
+
+# 波动率目标（方案 1A：核心与卫星分仓独立估计 20 日年化波动，以各自过去 52 周波动中位数为常态满仓基准）
+volatility:
+  target_mode: rolling_median_52w  # rolling_median_52w（方案 1A，默认）| static（12-09 静态 12% 基线兼容）
+  median_lookback_days: 252        # M = 52 周（252 个交易日）滚动 20 日波动序列中位数窗口
+  target_annual_core: 0.12         # 仅 target_mode=static 时生效（核心静态目标）
+  target_annual_satellite: 0.12    # 仅 target_mode=static 时生效（卫星静态目标）
+  window_days: 20                  # N = 20 个交易日
+  proxy_symbol: QQQ                # 单层净敞口 < 1% 或历史不足时的默认代理
+
+# 回撤地板（30% 回撤地板 + 策略启动起始锚定日，不剔除出入金；不放宽风控既有 L4 52 周护栏）
+floor:
+  ratio: 0.70                      # f = 0.70（30% 回撤地板；回撤 <= 16.7% 满仓，16.7% -> 30% 平滑缩仓）
+  multiplier: 5.0                  # m = 5
+  lookback_days: 364               # W = 52 周（364 个日历日）
+  start_date: "2026-12-18"         # 策略起始锚定日：未满 52 周用 [start_date, today] 最大 NLV，满 52 周后自动滚动 52 周
+
+# 改动治理参数
+governance:
+  loosen_cooldown_hours: 48        # 放宽冷静期（小时）
+  loosen_max_drawdown_pct: 0.10    # 回撤超过 10% 时放宽改动继续挂起
+
+# 逾期提醒时限（交易日）
+overdue:
+  derisk_trading_days: 1           # 降风险调整逾期阈值
+  rebalance_trading_days: 5        # 其他层间调整逾期阈值
+
+# 归层声明（未登记标的默认计入卫星层；BRK-B 明确不列为配置层现金等价物，归入卫星层）
+layers:
+  core:
+    - QQQ
+  defensive:
+    - IEF
+    - GLD
+  cash_equivalents:
+    - SGOV
+    - SHV
+
+# 月度收益归因基准配置
+attribution:
+  sector_benchmark: SMH
+  market_benchmark: QQQ

@@ -182,6 +182,33 @@ def read_input(consumer: str, product: str, *, scope: dict, as_of: datetime | No
             refs = [f"broker-portfolio:{packet['source_as_of']}"] if stamps else []
             if packet["reason"]:
                 gaps.append(packet["reason"])
+        elif product == "HISTORY_DATA" and scope.get("kind") == "daily_nlv":
+            # Daily closing NLV series for the 52-week drawdown floor and L4 drawdown (account-allocation-layer D8).
+            from ..execution import state_api
+            if store is None:
+                raise ValueError("internal_store_required")
+            as_of_date = scope.get("as_of_date")
+            window_days = int(scope.get("window_days", 364))
+            account_id = str(scope.get("account_id") or "")
+            current_nlv_override = scope.get("current_nlv_override")
+            floor_start_date = scope.get("floor_start_date")
+            summary = state_api.daily_nlv_summary(
+                store, as_of_date=as_of_date, window_days=window_days,
+                account_id=account_id, current_nlv_override=current_nlv_override,
+                floor_start_date=floor_start_date,
+            )
+            series = state_api.daily_nlv_series(
+                store, account_id=account_id,
+                start_date=summary["window_start_date"], end_date=summary["as_of_date"],
+                include_missing=False,
+            )
+            payload = {"summary": summary, "series": series}
+            stamp = summary["as_of_date"]
+            status = "complete" if summary["current_status"] == "ok" else "partial"
+            stamps = [stamp] if stamp else []
+            refs = [f"daily-nlv:{account_id or 'default'}:{stamp}"]
+            if summary["current_status"] != "ok":
+                gaps.append(f"daily_nlv_missing:{stamp}")
         elif product == "HISTORY_DATA" and scope.get("kind") == "performance_history":
             # The NAV series a drawdown is computed over (risk L4), with the ledger's completeness beside it:
             # a degraded ledger is said, never read as complete.
@@ -258,11 +285,16 @@ def read_input(consumer: str, product: str, *, scope: dict, as_of: datetime | No
             if risk_config is not None:
                 payload = _json(risk_config)
             else:
-                # The whole ruleset the review enforces: the limits, the survival/state policy, and the
-                # instrument -> economic-risk mapping. All three are configuration a verdict depends on.
+                # The whole ruleset the review enforces: the limits, the survival/state policy, the
+                # instrument -> economic-risk mapping, and the active account allocation policy.
+                from ..allocation.policy import active_allocation_policy_for_rules
                 from ..config import get_config, load_instrument_risk_registry, load_risk_policy
                 payload = {"limits": _json(get_config().app.risk), "policy": _json(load_risk_policy()),
                            "instruments": _json(load_instrument_risk_registry())}
+                alloc = active_allocation_policy_for_rules(store=store)
+                if alloc is not None:
+                    payload["allocation_policy"] = _json(alloc["policy"])
+                    payload["allocation_policy_version"] = alloc["version_id"]
             refs = ["ruleset:" + sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()]
             status = "complete"
         elif product == "BROKER_STATE" and scope.get("step"):

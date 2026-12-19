@@ -14,7 +14,7 @@ from ats.workflow.evaluation_clock import now as evaluation_now
 import logging
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ..schemas.portfolio import PortfolioSnapshot
 from ..schemas.risk import (
@@ -704,10 +704,9 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
     _assess_option_stops(r, option_positions, rc)
 
     # L4 — drawdown / daily loss (scoped to THIS account — never mix paper vs live)
-    # Task 6.5: the performance history now flows through the Internal State
-    # API; when the ledger is degraded (unreconciled windows / unattributed
-    # fills / broken links) the review carries an explicit degradation note
-    # instead of silently treating the numbers as complete.
+    # account-allocation-layer (spec risk/deterministic-review, user 12-09):
+    # L4 drawdown is CURRENT NLV relative to the past 52-week (364-day) peak closing NLV,
+    # unadjusted for cash flows — NOT the deepest historical drawdown in the window.
     records, _comp = inputs.performance_history(limit=250)
     hist = [h for h in records if h.account_id == portfolio.account_id]
     if _comp.status == "degraded":
@@ -715,18 +714,68 @@ def _assess(portfolio: PortfolioSnapshot, ruleset, *, sector: str,
             f"内部状态完整性降级（degraded）：未对账窗口 {_comp.unreconciled_windows}、"
             f"无法归因成交 {_comp.unattributed_fills}、断链 {_comp.broken_links} —— "
             f"绩效与回撤数值按不完整账本计算")
-    if hist:
-        from ..trader import analytics
-        dd = analytics.max_drawdown_pct(hist + [_perf_stub(net_liq, portfolio.account_id)])
+    alloc_policy = getattr(ruleset, "allocation", None)
+    lookback_days = alloc_policy.floor.lookback_days if alloc_policy is not None else 364
+    r_day = review_day()
+    nlv_summary: dict = {}
+    try:
+        nlv_summary = inputs.daily_nlv_summary(
+            as_of_date=r_day.isoformat(),
+            window_days=lookback_days,
+            account_id=portfolio.account_id,
+            current_nlv_override=net_liq if net_liq > 0 else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - fall back to performance_history when daily_nlv unavailable
+        log.debug("daily_nlv_summary unavailable in assess: %s", exc)
+
+    dd: float | None = None
+    peak_nlv: float | None = None
+    peak_date: str | None = None
+    if nlv_summary.get("observation_count", 0) > 0 and nlv_summary.get("peak_nlv") and net_liq > 0:
+        peak_nlv = float(nlv_summary["peak_nlv"])
+        peak_date = nlv_summary.get("peak_date")
+        dd = round((net_liq / peak_nlv - 1.0) * 100.0, 2)
+    elif hist and net_liq > 0:
+        cutoff = r_day - timedelta(days=lookback_days)
+        in_win = [h for h in hist if h.as_of.date() > cutoff and h.net_liquidation > 0]
+        if not in_win:
+            in_win = [h for h in hist if h.net_liquidation > 0]
+        if in_win:
+            best = max(in_win, key=lambda h: h.net_liquidation)
+            if net_liq >= best.net_liquidation:
+                peak_nlv = float(net_liq)
+                peak_date = r_day.isoformat()
+            else:
+                peak_nlv = float(best.net_liquidation)
+                peak_date = best.as_of.date().isoformat()
+            dd = round((net_liq / peak_nlv - 1.0) * 100.0, 2)
+
+    if dd is not None:
         r.drawdown_pct = dd
-        if dd is not None and dd <= -rc.max_drawdown_pct * 100:
+        r.drawdown_peak_nlv = peak_nlv
+        r.drawdown_peak_date = peak_date
+        if dd <= -rc.max_drawdown_pct * 100:
+            peak_note = f"（52周高点 ${peak_nlv:,.0f} @ {peak_date}）" if (peak_nlv and peak_date) else ""
             r.breaches.append(Breach(layer="L4-回撤", limit=f"≥-{rc.max_drawdown_pct:.0%}",
-                                     actual=f"{dd}%", action="de-risk：block 所有新买"))
+                                     actual=f"{dd}%{peak_note}", action="de-risk：block 所有新买"))
     if net_liq:
         r.daily_pnl_pct = round(portfolio.daily_pnl / net_liq * 100, 2)
         if r.daily_pnl_pct <= -rc.daily_loss_limit_pct * 100:
             r.breaches.append(Breach(layer="L4-日亏", limit=f"≥-{rc.daily_loss_limit_pct:.0%}",
                                      actual=f"{r.daily_pnl_pct}%", action="停新仓"))
+
+    # Account-layer posture summary (independently recomputed via allocation/rules.py; never reads plan projection)
+    if alloc_policy is not None and net_liq > 0:
+        try:
+            from . import allocation_guard
+
+            alloc_state = allocation_guard.recompute_allocation_state(
+                portfolio, ruleset, as_of_date=r_day.isoformat()
+            )
+            if alloc_state is not None:
+                r.allocation_summary = alloc_state.summary_dict()
+        except Exception as exc:  # noqa: BLE001 - summary display never breaks assess
+            log.debug("risk allocation summary skipped: %s", exc)
 
     # L5 — stress: equity beta shock + option BSM full-revaluation with paired vol shocks
     stress_equities = []

@@ -63,15 +63,15 @@ def test_the_limits_the_user_relaxed():
     from ats.config import get_config
 
     rc = get_config().app.risk
-    assert rc.max_position_pct == 0.35 and rc.max_gross_leverage == 1.5 and rc.cash_floor_pct < 0
+    assert rc.max_position_pct == 0.35 and rc.max_gross_leverage == 2.0 and rc.cash_floor_pct == -0.50
 
 
 def test_borrowing_is_fine_inside_the_leverage_limit_and_a_breach_beyond_it():
     inside = risk_assess.assess(_pf([_pos("AMZN", 600_000), _pos("TSM", 600_000)], cash=-200_000))   # 1.2x, cash -20%
     assert not any(b.layer in ("L2-现金", "L2-杠杆") for b in inside.breaches)
-    beyond = risk_assess.assess(_pf([_pos("AMZN", 800_000), _pos("TSM", 800_000)], cash=-600_000))   # 1.6x
+    beyond = risk_assess.assess(_pf([_pos("AMZN", 1_050_000), _pos("TSM", 1_050_000)], cash=-1_100_000))   # 2.1x
     assert any(b.layer == "L2-杠杆" for b in beyond.breaches)
-    assert any(b.layer == "L2-现金" for b in beyond.breaches)       # -60% is past the -50% borrowing floor
+    assert any(b.layer == "L2-现金" for b in beyond.breaches)       # -110% is past the -50% borrowing floor
 
 
 def _allocation_store(tmp_path, monkeypatch, layers, *, age_days=1):

@@ -67,6 +67,7 @@ AgentRole = Literal[
     "fundamental_material_review",
     "fundamental_risk_register",
     "thesis_monitor",
+    "allocation_plan",
 ]
 
 AGENT_ROLES: tuple[AgentRole, ...] = (
@@ -74,7 +75,7 @@ AGENT_ROLES: tuple[AgentRole, ...] = (
     "fundamental_expectation_update", "fundamental_event_review",
     "macro_review", "technical_review",
     "fundamental_material_review", "fundamental_risk_register",
-    "thesis_monitor",
+    "thesis_monitor", "allocation_plan",
 )
 
 ScopeKind = Literal["entity", "sector", "layer", "portfolio"]
@@ -921,6 +922,40 @@ class TechnicalReviewPayload(_Payload):
         return value
 
 
+class AllocationPlanPayload(_Payload):
+    """Deterministic daily account allocation plan (account-allocation-layer)."""
+
+    schema_name: str = "AllocationPlan"
+    plan_id: str = Field(min_length=1)
+    as_of_date: str = Field(min_length=1)
+    valid: bool = True
+    missing_inputs: list[str] = Field(default_factory=list)
+    policy_version_id: str = ""
+    policy_mode: Literal["shadow", "enforce"] = "shadow"
+    risk_state: str = "NORMAL"
+    derisk_only: bool = False
+    nav: float | None = None
+    peak_nlv: float | None = None
+    peak_date: str | None = None
+    floor_start_date: str | None = None
+    floor_start_anchor_active: bool = False
+    drawdown_frac: float | None = None
+    has_cash_flow: bool = False
+    cash_flow_usd: float = 0.0
+    weights: dict[str, Any] = Field(default_factory=dict)
+    vol_estimate: dict[str, Any] = Field(default_factory=dict)
+    floor_estimate: dict[str, Any] = Field(default_factory=dict)
+    budgets: dict[str, Any] = Field(default_factory=dict)
+    bands: dict[str, Any] = Field(default_factory=dict)
+    action_required: bool = False
+    action_kind: str = "none"
+    deadline_trading_days: int = 0
+    adjustments: list[dict[str, Any]] = Field(default_factory=list)
+    draft_orders: list[dict[str, Any]] = Field(default_factory=list)
+    unregistered_symbols: list[str] = Field(default_factory=list)
+    defensive_leveraged_symbols: list[str] = Field(default_factory=list)
+
+
 PAYLOAD_SCHEMA_BY_ROLE: dict[AgentRole, type[_Payload]] = {
     "layer_analysis": LayerAnalysisPayload,
     "information_brief": InformationBriefPayload,
@@ -932,6 +967,7 @@ PAYLOAD_SCHEMA_BY_ROLE: dict[AgentRole, type[_Payload]] = {
     "fundamental_material_review": FundamentalMaterialReviewPayload,
     "fundamental_risk_register": FundamentalRiskRegisterPayload,
     "thesis_monitor": ThesisMonitorPayload,
+    "allocation_plan": AllocationPlanPayload,
 }
 
 

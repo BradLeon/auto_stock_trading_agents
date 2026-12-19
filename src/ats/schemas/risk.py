@@ -346,7 +346,10 @@ class RiskReview(BaseModel):
     chain_layer_groups: list[LayerExposure] = Field(default_factory=list)
     clusters: list[Cluster] = Field(default_factory=list)
     drawdown_pct: float | None = None
+    drawdown_peak_nlv: float | None = None
+    drawdown_peak_date: str | None = None
     daily_pnl_pct: float | None = None
+    allocation_summary: dict | None = None
     stress: list[StressResult] = Field(default_factory=list)
     event_risks: list[EventRisk] = Field(default_factory=list)
     option_survival: OptionSurvivalSummary | None = None

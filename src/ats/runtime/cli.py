@@ -3836,6 +3836,14 @@ def main(argv: list[str] | None = None) -> int:
     te.add_argument("name", nargs="?", default="technical")
     te.add_argument("--offline", action="store_true", help="skip broker + price fetch")
     te.add_argument("--no-report", action="store_true", help="skip the Obsidian report file")
+    al = sub.add_parser(
+        "allocation", help="账户配置层：show / sync-policy / import-nlv / replay"
+    )
+    al.add_argument("action", choices=["show", "sync-policy", "import-nlv", "replay"])
+    al.add_argument("--file", default="", help="import-nlv: IBKR Flex XML or NAV CSV statement path")
+    al.add_argument("--account", default="", help="import-nlv: optional IBKR account id")
+    al.add_argument("--dry-run", action="store_true", help="import-nlv: parse and check without writing")
+    al.add_argument("--output", default="", help="replay: optional JSON output path under var/")
     ma = sub.add_parser("macro", help="宏观分析：show / probe（review 已退役，用 ats workflow run）")
     ma.add_argument("action", choices=["review", "show", "probe"])
     ma.add_argument("name", nargs="?", default="macro")
@@ -4410,6 +4418,53 @@ def main(argv: list[str] | None = None) -> int:
         return run_technical_review(
             args.name, live_data=not args.offline, write_report=not args.no_report
         )
+    if args.command == "allocation":
+        from ..allocation import engine as alloc_engine
+        from ..allocation import policy as alloc_policy
+        from ..allocation import replay as alloc_replay
+        from ..allocation import report as alloc_report
+        from ..execution import state_api
+        from ..memory import get_store
+        from ..trader import daily_nlv
+
+        if args.action == "replay":
+            out_path = args.output or "var/allocation_replay_formal.json"
+            s = alloc_replay.run_formal_csv_replay(output_path=out_path)
+            print(
+                f"Formal replay (Plan A split-vol) {s.start_date} -> {s.end_date} ({s.trading_days} days): "
+                f"CAGR {s.cagr_pct}%, MaxDD {s.max_drawdown_pct}%, Sharpe {s.sharpe}, "
+                f"Underwater {s.max_underwater_months:.0f}m, Rebal {s.total_rebalances_per_year}/yr "
+                f"(struct {s.structural_triggers_per_year} + exec {s.execution_triggers_per_year}), "
+                f"AvgEq {s.avg_equity_weight_pct}%, Avg λ_C={s.avg_lambda_core:.3f} λ_S={s.avg_lambda_satellite:.3f} -> {out_path}"
+            )
+            return 0
+        store = get_store()
+        if args.action == "import-nlv":
+            if not args.file:
+                parser.error("allocation import-nlv requires --file <path>")
+            res = daily_nlv.import_statement_file(
+                store, args.file, account_id=args.account, dry_run=args.dry_run
+            )
+            print(res)
+            return 0
+        if args.action == "sync-policy":
+            nlv = state_api.daily_nlv_summary(store)
+            res = alloc_policy.sync_policy(store, current_drawdown_frac=nlv.get("drawdown_frac"))
+            print(f"status={res['status']} active={(res.get('active') or {}).get('version_id')} "
+                  f"pending={len(res.get('pending') or [])} {res.get('block_reason') or res.get('error') or ''}")
+            return 0
+        # show
+        env = alloc_engine.latest_allocation_plan(store)
+        if env is None:
+            print("尚无已发布的账户配置计划。")
+            return 0
+        md = alloc_report.render_daily_report(
+            env["payload"],
+            pending_changes=alloc_policy.list_pending_changes(store),
+            deferrals_20d=alloc_report.recent_deferrals_20d(store),
+        )
+        print(md)
+        return 0
     if args.command == "macro":
         if args.action == "show":
             return macro_show(args.name)

@@ -56,6 +56,10 @@ class ChiefDecisionState(BaseModel):
     signal_gate_missing: list[str] = Field(default_factory=list)   # non-empty = sent back to the Chief
     signal_rounds: int = 0                                          # gate send-backs; counted against max_risk_rounds
     signal_detail: dict = Field(default_factory=dict)               # exits and monitor refs the gate checked
+    # account-allocation-layer task 6.2: frozen allocation plan id & Chief's acceptance/deferral response
+    allocation_plan_id: str = ""
+    allocation_response: dict = Field(default_factory=dict)
+    allocation_detail: dict = Field(default_factory=dict)
     proposed_at: datetime | None = None
     reviewed_at: datetime | None = None
 

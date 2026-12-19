@@ -541,6 +541,7 @@ TaskProjection
 | Macro Analyst | 宏观数据包、政策和地缘文档 | `MacroReview` | 不读取其他分析师观点 |
 | Technical Analyst | 实时市场包和量价派生指标 | `TechnicalReview` | 不读取其他分析师观点 |
 | Thesis Monitor（任务 `thesis-monitor`） | `config/thesis/<SYM>.yaml` 的问题、指标与 E/R/A 规则；公司披露指标、OpenRouter 份额与标价、评测与发布登记、Ramp、GPU 租价、风控登记的解禁窗口；只读自己的上一期 | `ThesisMonitor` | 不读取其他分析师观点；不含目标权重、数量或订单；模型解释不能改变代码判定 |
+| Allocation Engine（配置引擎，`src/ats/allocation/`） | 组合快照、每日收盘 NLV 序列、价格历史、风控状态、生效配置政策（`config/allocation.yaml`）；只读自己发布的计划 | `AllocationPlan` | 不调用 LLM；不读取任何分析师观点；不直接下单；不指定卫星内部买卖哪只个股 |
 | Chief | 全部被要求的分析投影、组合、历史和绩效 | `ChiefDecisionRevision` | 不能越过 Risk 或 Boss 到 Trader |
 | Risk Officer | 交易提案、组合快照、市场快照、规则包 | `DecisionRiskReview` | 不读取分析师观点，不静默改单 |
 | Trader | 已通过 Risk 和 Boss 的 approval token | `ExecutionResult` | 不接受未审批的决策或任意文本指令 |
@@ -558,6 +559,7 @@ TaskProjection
 - `MacroReview`：regime、影响传导、情景、时间范围和主要风险。
 - `TechnicalReview`：量价读数、趋势状态、失效条件和建议敞口。
 - `ThesisMonitor`：一只持仓按预先写好的论点规则检查一次的结果——每个指标的读数、判定（恶化 / 正常 / 历史不足 / 未覆盖 / 由模型判读）与依据，E/R/A 每条规则是否成立，信号优先级说明，是否复核点（财报入库或竞品 / 自家旗舰发布满 8 周后的首次运行），是否处于加仓禁止窗口（首份季报前、风控登记的解禁窗口），以及单独一栏的模型解释（ant-thesis-monitor）。
+- `AllocationPlan`：账户层确定性配置计划——所用政策版本与运行模式（shadow/enforce）、当日与过去 52 周最高收盘 NLV、三层市值权重与真实经济敞口、波动与回撤地板两个缩放系数（λ_v、λ_f、λ）、当日市值预算与真实敞口上限、结构带与执行带判定、需要的层间调整金额及按卫星市值比例分摊的草拟订单（`docs/agents/ALLOCATION.md`）。
 - `ChiefDecisionRevision`：完整交易提案或 No Action、研究投影引用、决策理由和可验证假设。
 - `DecisionRiskReview`：硬规则结果、交易前后指标、违规项、允许边界和 counterproposal。
 
@@ -806,13 +808,15 @@ Clerk 是确定性 Workflow Service，而不是依靠 LLM 生成账本的 Agent�
 
 - 记录 research snapshot、decision revision、Risk 审查、Boss 审批和每次状态转换。
 - 读取券商订单、部分成交、完全成交、撤单、拒单、持仓和资金。
-- 编排 reconcile、marks、performance、episodes、predictions 和 attribution。
+- 编排 reconcile、marks、performance、daily_nlv、episodes、predictions 和 attribution。
 - 区分系统订单、人工订单和无法归因订单；无法归因不等于忽略。
 - 对迟到成交、部分成交和漏跑日期进行可重放补偿。
-- 将交易历史、绩效和归因发布为 Internal State API，供下一轮 Chief、Risk 和 Clerk 读取。
+- 维护每日收盘 NLV 序列（表 `daily_nlv`，实现 `trader/daily_nlv.py`）：从 IBKR Flex 报表（`EquitySummaryByReportDateInBase` + `CashTransaction` / `ChangeInNAV`）或券商导出的 CSV 回填，并在每个交易日收盘后由 Clerk 的 `daily_nlv` 步骤追加当日收盘 NLV；取不到时显式记为 `status='missing'`、`nlv=NULL`，绝不沿用前一日。回撤按 NLV 直接计算、不剔除出入金，出入金仅保留作配置日报注明。
+  读取入口（经 Internal State API）：`ats.execution.state_api.daily_nlv_series(store)` 与 `ats.execution.state_api.daily_nlv_summary(store, as_of_date=..., window_days=364)`（返回过去 52 周最高收盘 NLV 及日期、当前回撤、当日是否有出入金）。
+- 将交易历史、绩效、每日收盘 NLV 和归因发布为 Internal State API，供下一轮 Chief、Risk、配置引擎和 Clerk 读取。
 
-实现位置：编排入口 `execution/clerk.py`；审计异常、运行留痕、派生读模型分别为 `ledger_exceptions`、
-`clerk_runs`、`ledger_read_models` 三表（Workflow Memory 归属）；归属三类与决策链字段落在 `trades` / `fills`
+实现位置：编排入口 `execution/clerk.py`；审计异常、运行留痕、派生读模型与每日收盘 NLV 分别为 `ledger_exceptions`、
+`clerk_runs`、`ledger_read_models`、`daily_nlv` 四表（Workflow Memory 归属）；归属三类与决策链字段落在 `trades` / `fills`
 （`origin`、`link_confidence`、`revision_no`、`decision_hash`、`approval_id` 等，可空）；重建与发布见
 `execution/rebuild.py` 与 `execution/state_api.py`；LLM 白名单见 `execution/llm_boundary.py`。
 账本与审批只有一条写入路径（决策审计表与 Clerk）；写入前唯一的通用检查是隔离运行不得写出自己的隔离根

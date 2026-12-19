@@ -57,6 +57,8 @@ def ruleset_version() -> str:
     # declares something: an empty registry keeps the digest every earlier review recorded.
     if ruleset.instruments.instruments:
         body += "\n" + ruleset.instruments.model_dump_json()
+    if ruleset.allocation is not None:
+        body += "\n" + ruleset.allocation_version + "\n" + ruleset.allocation.canonical_json()
     return "risk-" + hashlib.sha1(body.encode()).hexdigest()[:12]
 
 
@@ -241,6 +243,13 @@ def review_revision(
     before_metrics = _metrics(working_review)
     quote_stamps = []
     lockups = active_lockups(policy, ruleset.instruments, risk_assess.review_day())
+    alloc_state = None
+    if getattr(ruleset, "allocation", None) is not None and working_pf.net_liquidation > 0:
+        from . import allocation_guard
+
+        alloc_state = allocation_guard.recompute_allocation_state(
+            working_pf, ruleset, as_of_date=risk_assess.review_day().isoformat()
+        )
 
     for decision in orders:
         sym = decision.symbol
@@ -381,6 +390,40 @@ def review_revision(
             _reject(sym, action, [f"lockup_window: {e} 解禁窗口 {w.start} 至 {w.end}，不得增加敞口"
                                   for e, w in locked])
             continue
+        # Account allocation layer hard rule (enforce mode) / hypothetical advisory (shadow mode).
+        # Independently computed from Risk's own snapshot & ruleset; never reads allocation plan projection.
+        if alloc_state is not None:
+            from . import allocation_guard
+
+            alloc_res = allocation_guard.evaluate_order_against_allocation(
+                alloc_state,
+                working_pf,
+                post_pf,
+                decision,
+                ruleset.instruments,
+                risk_free_rate=float(getattr(rc, "option_risk_free_rate", 0.045) or 0.045),
+            )
+            for s_note in alloc_res["shadow_notes"]:
+                notes.append(f"SHADOW {sym}: {s_note}")
+            if alloc_res["hard_violations"]:
+                reasons = []
+                min_allowed: float | None = None
+                for hv in alloc_res["hard_violations"]:
+                    violations.append(RiskViolation(
+                        rule_id=hv["rule_id"], entity=sym,
+                        limit=hv["limit"], actual=hv["actual"],
+                        severity="hard", detail=hv["detail"],
+                    ))
+                    reasons.append(f"{hv['rule_id']}: {hv['detail']}")
+                    ma = hv.get("max_allowed_notional")
+                    if ma is not None:
+                        min_allowed = ma if min_allowed is None else min(min_allowed, ma)
+                if min_allowed is not None:
+                    per_symbol_max[sym] = (
+                        min(per_symbol_max[sym], min_allowed) if sym in per_symbol_max else min_allowed
+                    )
+                _reject(sym, action, reasons, max_allowed=min_allowed)
+                continue
         verdict = marginal.compare(sym, working_review, post_review, rc, policy)
         if not verdict.allowed:
             violation_count_before = len(violations)

@@ -109,6 +109,20 @@ class OptionAction(BaseModel):
     references: list[str] = Field(default_factory=list)
 
 
+class AllocationResponse(BaseModel):
+    """Chief's acceptance or documented deferral of the frozen daily account allocation plan (task 6.2)."""
+
+    plan_id: str = Field(default="", description="plan_id of the frozen account allocation plan")
+    response: Literal["accept", "defer", "not_required"] = Field(
+        default="not_required",
+        description="accept = revision carries orders in the plan's direction; defer = documented deferral with reason",
+    )
+    reason: str = Field(
+        default="",
+        description="mandatory substantive reason (>=15 chars) when response='defer' or deviating from plan",
+    )
+
+
 class ChiefOutput(BaseModel):
     summary: str = Field(description="2-4 sentences for the approval card: stance and the trades")
     reasoning: ChiefReasoning
@@ -118,3 +132,9 @@ class ChiefOutput(BaseModel):
     signal_responses: list[SignalResponse] = Field(
         default_factory=list,
         description="one entry per exit rule listed under 必须表态 in the thesis-monitor block; empty otherwise")
+    allocation_plan_id: str = Field(
+        default="",
+        description="plan_id of the frozen daily account allocation plan this revision relies on")
+    allocation_response: AllocationResponse | None = Field(
+        default=None,
+        description="acceptance or deferral response when the frozen account allocation plan requires action")

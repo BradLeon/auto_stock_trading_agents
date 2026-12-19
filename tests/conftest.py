@@ -211,6 +211,7 @@ _TWS_PORTS = frozenset({7496, 7497, 4001, 4002})
 def _never_reach_flex(monkeypatch):
     """No test may call the IBKR Flex service with the Boss's token from `.env`: the Clerk's reconcile step would."""
     monkeypatch.setattr("ats.trader.flex_statement.credentials", lambda: None)
+    monkeypatch.setattr("ats.trader.daily_nlv.nav_flex_credentials", lambda: None)
 
 
 @pytest.fixture(autouse=True)
@@ -261,9 +262,17 @@ def _decision_reads_direct(request, monkeypatch):
     from ats.risk import inputs
 
     def rules():
+        from ats.allocation.policy import active_allocation_policy_for_rules
         from ats.config import get_config, load_instrument_risk_registry, load_risk_policy
 
-        return inputs.Rules(get_config().app.risk, load_risk_policy(), load_instrument_risk_registry())
+        alloc = active_allocation_policy_for_rules()
+        return inputs.Rules(
+            get_config().app.risk,
+            load_risk_policy(),
+            load_instrument_risk_registry(),
+            allocation=alloc["policy"] if alloc else None,
+            allocation_version=alloc["version_id"] if alloc else "",
+        )
 
     def account():
         from ats.trader import portfolio
@@ -276,6 +285,17 @@ def _decision_reads_direct(request, monkeypatch):
 
         store = get_store()
         return state_api.performance_history(store, limit=limit), state_api.completeness(store)
+
+    def daily_nlv_summary(*, as_of_date=None, window_days=364, account_id="",
+                          current_nlv_override=None, floor_start_date=None):
+        from ats.execution import state_api
+        from ats.memory import get_store
+
+        return state_api.daily_nlv_summary(
+            get_store(), as_of_date=as_of_date, window_days=window_days,
+            account_id=account_id, current_nlv_override=current_nlv_override,
+            floor_start_date=floor_start_date,
+        )
 
     def beta(symbol):
         from ats.data import fundamentals
@@ -293,8 +313,10 @@ def _decision_reads_direct(request, monkeypatch):
         return options.fetch(symbol).get("atm_iv")
 
     for name, value in (("rules", rules), ("account", account), ("performance_history", performance_history),
+                        ("daily_nlv_summary", daily_nlv_summary),
                         ("beta", beta), ("close_history", close_history), ("atm_iv", atm_iv),
-                        ("book", lambda portfolio, registry=None: nullcontext())):
+                        ("book", lambda portfolio, registry=None: nullcontext()),
+                        ("_bound", lambda entities=(): nullcontext())):
         monkeypatch.setattr(inputs, name, value)
 
     def clerk_read(consumer, product, *, scope, broker=None, audit=None, **_kw):

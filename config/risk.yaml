@@ -9,11 +9,12 @@ limits:
   max_sector_pct: 0.50
   stop_loss_pct: 0.25
   # L2 组合
-  # 2026-11-06 用户放宽：1.0x → 1.5x。IBKR 的保证金占用/剩余流动性两条仍在，杠杆到 1.5x 时它们更可能是真正起作用的约束。
-  max_gross_leverage: 1.5
+  # 2026-12-18 用户确认（account-allocation-layer）：总杠杆上限由 1.5x 同步至 2.0x（200%），
+  # 与账户配置层的总真实敞口上限一致；同时由分层真实敞口规则分别约束防御 20%(1x)、核心 QQQ 90%(3x)、
+  # 卫星 100%(2x)。cash_floor_pct 维持 -0.50，独立约束券商现金融资借入、不限制通过期权加杠杆。
+  max_gross_leverage: 2.0
   max_single_order_usd: 25000
-  # 2026-11-06 用户放宽：现金可以为 0，且杠杆上限 1.5x 意味着需要借入，所以有效现金地板写成负数。
-  # 取 −(max_gross_leverage − 1)：有效现金不得低于 −50%，与杠杆上限同一条边界、不再互相打架。
+  # 有效现金底线维持 -50%（独立约束现金借入上限；期权杠杆由总杠杆 2.0x、分层敞口与期权生存性约束）。
   cash_floor_pct: -0.50
   max_margin_util_pct: 0.50
   min_excess_liquidity_pct: 0.10

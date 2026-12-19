@@ -24,7 +24,7 @@ log = logging.getLogger("ats.clerk")
 
 # The deterministic pipeline, in dependency order. `order attempt` sequences
 # are covered inside reconcile's replay (task 3.9).
-DEFAULT_STEPS = ("reconcile", "marks", "episodes", "predictions", "performance", "positions")
+DEFAULT_STEPS = ("reconcile", "marks", "episodes", "predictions", "performance", "daily_nlv", "positions")
 
 # Domain-fact columns the Clerk must never alter (task 4.3): the trader wrote
 # them at event time; Clerk may only add reconciliation/derivation fields.
@@ -93,6 +93,37 @@ def _step_performance(store, *, broker, dry_run):
     return {"recorded": rec is not None}
 
 
+def _step_daily_nlv(store, *, broker, dry_run):
+    """Record daily closing NLV after close; when unavailable, mark missing without forward-filling (D8)."""
+    from ..trader import daily_nlv
+
+    portfolio = _portfolio_positions(broker)
+    trade_date = daily_nlv.latest_trading_date_et()
+    flex_summary: dict | None = None
+    if type(getattr(broker, "broker", broker)).__module__.startswith("ats.broker."):
+        flex_summary = daily_nlv.backfill_from_flex(store, dry_run=dry_run)
+    if portfolio is None or not (portfolio.net_liquidation and portfolio.net_liquidation > 0):
+        if dry_run:
+            return {"trade_date": trade_date, "status": "missing", "dry_run": True, "flex": flex_summary}
+        res = daily_nlv.record_close_nlv(
+            store, trade_date=trade_date, nlv=None,
+            account_id=getattr(portfolio, "account_id", "") if portfolio else "",
+            source="clerk_close", note="broker portfolio unavailable at close",
+        )
+        return {**res, "flex": flex_summary}
+    if dry_run:
+        return {
+            "trade_date": trade_date, "status": "ok",
+            "nlv": round(float(portfolio.net_liquidation), 2),
+            "account_id": portfolio.account_id, "dry_run": True, "flex": flex_summary,
+        }
+    res = daily_nlv.record_close_nlv(
+        store, trade_date=trade_date, nlv=portfolio.net_liquidation,
+        account_id=portfolio.account_id, source="clerk_close",
+    )
+    return {**res, "flex": flex_summary}
+
+
 def _step_positions(store, *, broker, dry_run):
     """Keep the positions this run saw, so tomorrow's run can check them against the fills in between."""
     from . import baseline
@@ -114,6 +145,7 @@ _STEPS = {
     "episodes": _step_episodes,
     "predictions": _step_predictions,
     "performance": _step_performance,
+    "daily_nlv": _step_daily_nlv,
     "positions": _step_positions,
 }
 

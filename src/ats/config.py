@@ -77,6 +77,8 @@ class Secrets(BaseSettings):
     # Flex Web Service (the broker's own execution record, a business day behind; trader/flex_statement.py).
     ibkr_flex_token: str = ""
     ibkr_flex_query_id: str = ""
+    # Optional separate Flex Query ID for 365-day daily EquitySummaryInBase + CashTransactions (trader/daily_nlv.py).
+    ibkr_flex_nav_query_id: str = ""
 
     feishu_app_id: str = ""
     feishu_app_secret: str = ""

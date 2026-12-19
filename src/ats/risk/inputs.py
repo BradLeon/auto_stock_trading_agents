@@ -103,9 +103,12 @@ class Rules:
     limits: object       # config.app.risk
     policy: object       # RiskPolicy
     instruments: object  # InstrumentRiskRegistry
+    allocation: object = None        # AllocationPolicy | None
+    allocation_version: str = ""
 
 
 def rules() -> Rules:
+    from ..allocation.policy import AllocationPolicy
     from ..config import RiskConfig
     from ..data.consumer_api import read_input
     from ..schemas.instruments import InstrumentRiskRegistry
@@ -116,9 +119,13 @@ def rules() -> Rules:
     if packet.status != "complete" or not packet.payload:
         raise RuntimeError("risk_rules_unavailable:" + ";".join(packet.gaps))
     payload = packet.payload
+    alloc_raw = payload.get("allocation_policy")
+    alloc_pol = AllocationPolicy.model_validate(alloc_raw) if alloc_raw else None
     return Rules(limits=RiskConfig.model_validate(payload["limits"]),
                  policy=RiskPolicy.model_validate(payload["policy"]),
-                 instruments=InstrumentRiskRegistry.model_validate(payload["instruments"]))
+                 instruments=InstrumentRiskRegistry.model_validate(payload["instruments"]),
+                 allocation=alloc_pol,
+                 allocation_version=str(payload.get("allocation_policy_version") or ""))
 
 
 # --------------------------------------------------------------------------- #
@@ -148,6 +155,56 @@ def performance_history(*, limit: int = 250):
         raise RuntimeError("performance_history_unavailable:" + ";".join(packet.gaps))
     return ([PerformanceRecord.model_validate(r) for r in packet.payload["records"]],
             SimpleNamespace(**packet.payload["completeness"]))
+
+
+def daily_nlv_summary(*, as_of_date: str | None = None, window_days: int = 364,
+                      account_id: str = "", current_nlv_override: float | None = None,
+                      floor_start_date: str | None = None) -> dict:
+    """52-week closing NLV peak and current drawdown via governed HISTORY_DATA.
+
+    Note: `floor_start_date` is ONLY supplied by the allocation CPPI floor; Risk L4 omits it so
+    the L4 15% drawdown guardrail always uses the full 52-week closing NLV history.
+    """
+    from ..data.consumer_api import read_input
+    from ..memory import get_store
+
+    scope: dict = {"kind": "daily_nlv", "window_days": window_days, "account_id": account_id}
+    if as_of_date:
+        scope["as_of_date"] = as_of_date
+    if current_nlv_override is not None:
+        scope["current_nlv_override"] = current_nlv_override
+    if floor_start_date:
+        scope["floor_start_date"] = floor_start_date
+    with _bound():
+        packet = read_input(RISK, "HISTORY_DATA", scope=scope, store=get_store())
+    return dict((packet.payload or {}).get("summary") or {})
+
+
+def latest_closed_daily_nlv(*, as_of_date: str | None = None, window_days: int = 364,
+                            account_id: str = "", floor_start_date: str | None = None) -> dict:
+    """Latest closed trading day's NLV summary (if the latest recorded row is 'missing', stays missing)."""
+    from ..memory import get_store
+    from ..trader import daily_nlv
+
+    store = get_store()
+    acct = daily_nlv._resolve_account_filter(store, account_id)
+    acct_clause = "AND account_id = ?" if acct else ""
+    params = [as_of_date] if as_of_date else []
+    date_clause = "AND trade_date <= ?" if as_of_date else ""
+    if acct:
+        params.append(acct)
+    row = store.conn.execute(
+        f"SELECT trade_date FROM daily_nlv WHERE 1=1 {date_clause} {acct_clause} "
+        f"ORDER BY trade_date DESC LIMIT 1",
+        params,
+    ).fetchone()
+    target_date = row["trade_date"] if row is not None else as_of_date
+    return daily_nlv_summary(
+        as_of_date=target_date,
+        window_days=window_days,
+        account_id=account_id,
+        floor_start_date=floor_start_date,
+    )
 
 
 # --------------------------------------------------------------------------- #

@@ -76,6 +76,8 @@ def build(*, projection_manifest=None, query_plan=None, account=None,
         ctx.blocks["重大事件评审（可选类别）"] = material
     if thesis := thesis_block(snapshot, at=ctx.as_of):
         ctx.blocks["持仓论点监测（可选类别）"] = thesis
+    if alloc := allocation_block(snapshot, at=ctx.as_of):
+        ctx.blocks["账户配置计划"] = alloc
     ctx.blocks["事件簇对齐"] = event_alignment_block(
         store, detail, [d for d in snapshot.optional_detail if d.get("role") == MATERIAL_ROLE])
     if calendar := calendar_notice_block(read.cutoff if read else ctx.as_of):
@@ -626,13 +628,172 @@ def build_chief_snapshot(store, *, at=None,
             for d in included]
         snapshot.optional_excluded += excluded
         snapshot.optional_detail += included
+    if "allocation_plan" in optional_categories():
+        _attach_allocation_plan(store, snapshot, at=at)
     return snapshot, detail
 
 
 MATERIAL_ROLE = "fundamental_material_review"
 THESIS_ROLE = "thesis_monitor"
+ALLOCATION_ROLE = "allocation_plan"
 # ant-decision-integration D6: a monitor run stays readable for 8 days — it covers the gap between two Saturday runs
 THESIS_VALID_SECONDS = 8 * 86_400
+# account-allocation-layer: covers weekends & 3-day US market holidays from the most recent closed trading day
+ALLOCATION_VALID_SECONDS = 5 * 86_400
+
+
+def _active_allocation_mode(store) -> str:
+    from ...allocation.policy import active_allocation_policy_for_rules
+
+    active = active_allocation_policy_for_rules(store=store)
+    return active["policy"].mode if active is not None else "shadow"
+
+
+def _attach_allocation_plan(store, snapshot, *, at=None) -> None:
+    """Freeze the latest valid allocation plan into the research snapshot (spec decision/research-snapshot).
+
+    - Shadow mode: optional category — missing/invalid plan is noted in `optional_excluded` and never blocks.
+    - Enforce mode: required category — missing/invalid plan adds a non-reusable `SnapshotItem` to
+      `snapshot.items`, marking the snapshot incomplete and blocking automatic trading.
+    """
+    from datetime import datetime, timezone
+
+    from ...agent.task_projection import ProjectionScope, reuse_decision
+    from ...decision.snapshot import SnapshotItem
+    from ...workflow.read_scope import ReadUnavailable
+
+    mode = _active_allocation_mode(store)
+    stamp = at or datetime.now(timezone.utc)
+    scope = ProjectionScope(kind="portfolio", id="PORTFOLIO")
+
+    row = None
+    unreadable_reason = ""
+    try:
+        row = _latest_row(store, role=ALLOCATION_ROLE, scope=scope)
+    except (ReadUnavailable, PermissionError) as exc:
+        unreadable_reason = f"unreadable: {exc}"
+
+    if unreadable_reason or row is None:
+        reason = unreadable_reason or "配置计划缺失"
+        if mode == "enforce":
+            snapshot.items.append(SnapshotItem(
+                task_id=ALLOCATION_ROLE, agent_role=ALLOCATION_ROLE, category=ALLOCATION_ROLE,
+                projection_id="", content_hash="", as_of="", reusable=False,
+                reason=reason, scope_kind=scope.kind, scope_id=scope.id,
+            ))
+        else:
+            snapshot.optional_excluded.append({
+                "category": ALLOCATION_ROLE, "scope": scope.key, "projection_id": "", "reason": reason,
+            })
+        return
+
+    envelope = _envelope_from_row(row, scope)
+    ok, reason = reuse_decision(envelope, scope=scope, at=stamp)
+    age = (stamp - datetime.fromisoformat(envelope.as_of)).total_seconds()
+    payload = envelope.payload or {}
+    plan_valid = bool(payload.get("valid"))
+
+    if not ok or age < 0 or age > ALLOCATION_VALID_SECONDS or not plan_valid:
+        if not plan_valid:
+            miss = "、".join(payload.get("missing_inputs") or ["必需输入缺失"])
+            fail_reason = f"配置计划无效（{miss}）"
+        elif not ok:
+            fail_reason = reason
+        elif age > ALLOCATION_VALID_SECONDS:
+            fail_reason = "配置计划过期（超过 5 天）"
+        else:
+            fail_reason = "配置计划晚于本轮截止时间"
+
+        if mode == "enforce":
+            snapshot.items.append(SnapshotItem(
+                task_id=ALLOCATION_ROLE, agent_role=ALLOCATION_ROLE, category=ALLOCATION_ROLE,
+                projection_id=envelope.projection_id, content_hash=envelope.content_hash,
+                as_of=envelope.as_of, reusable=False, reason=fail_reason,
+                scope_kind=scope.kind, scope_id=scope.id,
+            ))
+        else:
+            snapshot.optional_excluded.append({
+                "category": ALLOCATION_ROLE, "scope": scope.key,
+                "projection_id": envelope.projection_id, "reason": fail_reason,
+            })
+        return
+
+    item = SnapshotItem(
+        task_id=ALLOCATION_ROLE, agent_role=ALLOCATION_ROLE, category=ALLOCATION_ROLE,
+        projection_id=envelope.projection_id, content_hash=envelope.content_hash,
+        as_of=envelope.as_of, reusable=True, reason="reusable",
+        scope_kind=scope.kind, scope_id=scope.id,
+    )
+    if mode == "enforce":
+        snapshot.items.append(item)
+    else:
+        snapshot.optional_items.append(item)
+    snapshot.optional_detail.append({
+        "task_id": ALLOCATION_ROLE, "role": ALLOCATION_ROLE, "scope": scope.key,
+        "status": "fresh", "projection_id": envelope.projection_id,
+        "content_hash": envelope.content_hash, "as_of": envelope.as_of,
+        "payload": payload,
+    })
+
+
+def allocation_block(snapshot, *, at=None) -> str:
+    """Render the frozen account allocation plan for Chief context (D2, D9)."""
+    lines: list[str] = []
+    for d in snapshot.optional_detail:
+        if d.get("role") != ALLOCATION_ROLE:
+            continue
+        p = d.get("payload") or {}
+        b = p.get("budgets") or {}
+        w = p.get("weights") or {}
+        mode_cn = "强制模式" if p.get("policy_mode") == "enforce" else "影子模式"
+        lines.append(
+            f"### 计划 {p.get('plan_id')} · {p.get('as_of_date')}（政策 {p.get('policy_version_id')}，{mode_cn}）"
+            f"{_age(d.get('as_of'), at)}（{d['projection_id']}）"
+        )
+        lines.append(
+            f"- 分仓缩放系数：核心 λ_C = {float(b.get('lam_core', 1.0)):.2f}"
+            f"（波动 {float(b.get('lambda_vol_core', 1.0)):.2f} / 地板 {float(b.get('lambda_floor', 1.0)):.2f}）· "
+            f"卫星 λ_S = {float(b.get('lam_satellite', 1.0)):.2f}"
+            f"（波动 {float(b.get('lambda_vol_satellite', 1.0)):.2f} / 地板 {float(b.get('lambda_floor', 1.0)):.2f}）"
+        )
+        lines.append(
+            f"- 市值预算（30/20/50 市值口径，不限制期权加杠杆）："
+            f"核心 {float(w.get('w_core', 0)):.1%} / 目标 {float(b.get('tau_core', 0)):.1%} · "
+            f"卫星 {float(w.get('w_satellite', 0)):.1%} / 目标 {float(b.get('tau_satellite', 0)):.1%} · "
+            f"股票合计 {float(w.get('w_equity', 0)):.1%} / 上限 {float(b.get('equity_mv_cap', 0)):.1%} · "
+            f"防御 {float(w.get('w_defensive', 0)):.1%} / 目标 {float(b.get('tau_defensive', 0)):.1%}"
+        )
+        lines.append(
+            f"- 真实经济敞口上限（含期权 delta 与杠杆 ETF）："
+            f"防御 {float(w.get('e_defensive', 0)):.1%} / 上限 {float(b.get('exp_cap_defensive', 0.2)):.1%}（禁杠杆）· "
+            f"核心 {float(w.get('e_core', 0)):.1%} / 上限 {float(b.get('exp_cap_core', 0.9)):.1%} · "
+            f"卫星 {float(w.get('e_satellite', 0)):.1%} / 上限 {float(b.get('exp_cap_satellite', 1.0)):.1%} · "
+            f"总计 {float(w.get('e_total', 0)):.1%} / 上限 {float(b.get('exp_cap_total', 2.0)):.1%}"
+        )
+        sat_rem = float(b.get("tau_satellite", 0.0)) - float(w.get("w_satellite", 0.0))
+        lines.append(f"- 卫星剩余市值额度：{sat_rem:+.1%}（超出部分须通过卖出其他卫星股票换仓腾出）")
+        if p.get("action_required"):
+            adjs = [a for a in (p.get("adjustments") or []) if not a.get("deferred_for_derisk_only")]
+            adj_str = "；".join(
+                f"{a['key']} {'+' if float(a['delta_weight']) > 0 else ''}{float(a['delta_weight']) * 100:.1f}% "
+                f"(${float(a['delta_usd']):+,.0f})"
+                for a in adjs
+            ) or "见超限原因"
+            lines.append(
+                f"- **要求层间调整（{p.get('action_kind')}，截止 {p.get('deadline_trading_days')} 个交易日）**：{adj_str}"
+            )
+            lines.append(
+                f"- **承接义务**：修订必须填写 `allocation_plan_id=\"{p.get('plan_id')}\"`，"
+                "并在订单中承接上述调整方向（卫星层减/买哪几只由你决定），或在 `allocation_response` 中写明暂缓理由（≥15字）。"
+                "账户总仓位以配置计划为准，技术面读数只用于卫星内部取舍，不得仅凭技术面下调核心层 QQQ 而不留暂缓理由。"
+            )
+        else:
+            lines.append("- 本日状态：无需层间调整。")
+    lines += [
+        f"- 配置计划未纳入（{x['scope']}）：{x['reason']}"
+        for x in snapshot.optional_excluded if x.get("category") == ALLOCATION_ROLE
+    ]
+    return "\n".join(lines)
 
 
 def thesis_symbols() -> list[str]:

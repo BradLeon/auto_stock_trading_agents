@@ -542,6 +542,59 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_read_models_key
     ON ledger_read_models(kind, period, method_version);
 CREATE INDEX IF NOT EXISTS idx_ledger_read_models_asof
     ON ledger_read_models(kind, as_of);
+-- Account-layer daily closing NLV series (account-allocation-layer D8):
+-- one row per (account_id, US Eastern trade_date). Missing days are stored explicitly
+-- with status='missing' and nlv=NULL; never forward-filled. Drawdowns are computed
+-- directly on NLV without cash-flow adjustment; cash_flow_usd is kept for daily report notes.
+CREATE TABLE IF NOT EXISTS daily_nlv (
+    account_id TEXT NOT NULL DEFAULT '',
+    trade_date TEXT NOT NULL,
+    nlv REAL,
+    status TEXT NOT NULL DEFAULT 'ok',
+    cash_flow_usd REAL DEFAULT 0.0,
+    has_cash_flow INTEGER DEFAULT 0,
+    source TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    PRIMARY KEY (account_id, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_nlv_date
+    ON daily_nlv(account_id, trade_date);
+-- Allocation policy version history & cooldown pending queue (account-allocation-layer D10).
+CREATE TABLE IF NOT EXISTS allocation_policy_versions (
+    version_id TEXT PRIMARY KEY,
+    version_no INTEGER NOT NULL,
+    content_hash TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    effective_at TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_alloc_policy_effective
+    ON allocation_policy_versions(effective_at, version_no);
+CREATE TABLE IF NOT EXISTS allocation_policy_pending (
+    pending_id TEXT PRIMARY KEY,
+    content_hash TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    earliest_effective_at TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    resolved_at TEXT,
+    block_reason TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_alloc_pending_status
+    ON allocation_policy_pending(status, submitted_at);
+CREATE TABLE IF NOT EXISTS allocation_alerts (
+    alert_key TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    as_of TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    detail_json TEXT NOT NULL
+);
 """
 
 _SCHEMA = _BASE_SCHEMA + _DECISION_AUDIT_DDL + _CLERK_LEDGER_DDL
@@ -552,7 +605,8 @@ _DECISION_AUDIT_TABLES = frozenset({
 })
 
 _CLERK_LEDGER_TABLES = frozenset({
-    "ledger_exceptions", "clerk_runs", "ledger_read_models",
+    "ledger_exceptions", "clerk_runs", "ledger_read_models", "daily_nlv",
+    "allocation_policy_versions", "allocation_policy_pending", "allocation_alerts",
 })
 
 

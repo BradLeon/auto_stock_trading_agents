@@ -565,7 +565,7 @@ consumers:
     fallback: none_verified
     legacy: direct_ledger_reads
     verify: chief_read_contract
-    allowed_projection_inputs: [layer, information, sector, fundamental, macro, technical]
+    allowed_projection_inputs: [layer, information, sector, fundamental, macro, technical, allocation]
   - id: risk
     domain: internal_state
     contract_version: target-dataflow-v2

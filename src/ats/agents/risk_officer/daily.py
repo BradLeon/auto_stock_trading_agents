@@ -65,8 +65,45 @@ def limit_rows(review, rc) -> list[dict]:
     upper("最大相关簇权重", cluster.weight if cluster else None, rc.cluster_weight_cap,
           note="、".join(cluster.members[:5]) if cluster else "")
     if review.drawdown_pct is not None:
-        rows.append({"name": "最大回撤", "actual": f"{review.drawdown_pct:.1f}%", "limit": f"≥ -{rc.max_drawdown_pct:.0%}",
-                     "used": max(-review.drawdown_pct, 0.0) / (rc.max_drawdown_pct * 100), "note": ""})
+        dd_note = (
+            f"当前回撤；52周高点 ${review.drawdown_peak_nlv:,.0f} ({review.drawdown_peak_date})"
+            if (getattr(review, "drawdown_peak_nlv", None) and getattr(review, "drawdown_peak_date", None))
+            else "当前回撤"
+        )
+        rows.append({"name": "最大回撤", "actual": f"{review.drawdown_pct:.1f}%",
+                     "limit": f"≥ -{rc.max_drawdown_pct:.0%}",
+                     "used": max(-review.drawdown_pct, 0.0) / (rc.max_drawdown_pct * 100), "note": dd_note})
+    alloc = getattr(review, "allocation_summary", None)
+    if isinstance(alloc, dict) and alloc.get("mode"):
+        mode_cn = "强制模式" if alloc["mode"] == "enforce" else "影子模式"
+        if alloc.get("computable") and alloc.get("equity_mv_cap") is not None:
+            eq_mv = alloc.get("equity_mv")
+            eq_cap = alloc.get("equity_mv_cap")
+            tot_exp = alloc.get("total_exposure")
+            tot_cap = alloc.get("total_exposure_cap")
+            rows.append({
+                "name": f"账户层配置（{mode_cn}）",
+                "actual": f"市值 {_pct(eq_mv)} / 真实敞口 {_pct(tot_exp)}",
+                "limit": f"市值≤{_pct(eq_cap)} / 总敞口≤{_pct(tot_cap)}",
+                "used": max(
+                    (eq_mv / eq_cap) if (eq_mv is not None and eq_cap) else 0.0,
+                    (tot_exp / tot_cap) if (tot_exp is not None and tot_cap) else 0.0,
+                ),
+                "note": (
+                    f"λ_C={alloc.get('lam_core', 1.0):.2f} / λ_S={alloc.get('lam_satellite', 1.0):.2f} · "
+                    f"核心敞口 {_pct(alloc.get('core_exposure'))}/{_pct(alloc.get('core_exposure_cap'))} · "
+                    f"卫星敞口 {_pct(alloc.get('satellite_exposure'))}/{_pct(alloc.get('satellite_exposure_cap'))} · "
+                    f"政策 {alloc.get('policy_version', '')}"
+                ),
+            })
+        else:
+            rows.append({
+                "name": f"账户层配置（{mode_cn}）",
+                "actual": f"市值 {_pct(alloc.get('equity_mv'))} / 真实敞口 {_pct(alloc.get('total_exposure'))}",
+                "limit": "上限不可判定",
+                "used": None,
+                "note": "；".join(alloc.get("missing_inputs") or ["缺收盘 NLV 或价格历史"]),
+            })
     if review.daily_pnl_pct is not None:
         rows.append({"name": "今日盈亏", "actual": f"{review.daily_pnl_pct:.2f}%",
                      "limit": f"≥ -{rc.daily_loss_limit_pct:.0%}",

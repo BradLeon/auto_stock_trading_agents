@@ -18,13 +18,31 @@ def render(review: RiskReview, rc=None) -> str:
     dp_usd = (r.daily_pnl_pct / 100 * r.net_liquidation) if r.daily_pnl_pct is not None else None
     dp_txt = (f"{r.daily_pnl_pct}%（${dp_usd:,.0f}，仅盘中/不含盘前后）" if dp_usd is not None
               else f"{r.daily_pnl_pct}%")
+    dd_peak = (
+        f"（52周高点 ${r.drawdown_peak_nlv:,.0f} @ {r.drawdown_peak_date}）"
+        if (getattr(r, "drawdown_peak_nlv", None) and getattr(r, "drawdown_peak_date", None))
+        else ""
+    )
+    alloc_line = ""
+    alloc = getattr(r, "allocation_summary", None)
+    if isinstance(alloc, dict) and alloc.get("mode"):
+        mode_cn = "强制模式" if alloc["mode"] == "enforce" else "影子模式"
+        if alloc.get("computable"):
+            alloc_line = (
+                f"**账户层配置（{mode_cn}）**: 股票市值 {alloc['equity_mv']:.1%} / 上限 {alloc['equity_mv_cap']:.1%}  "
+                f"·  账户总真实敞口 {alloc['total_exposure']:.1%} / 上限 {alloc['total_exposure_cap']:.1%}  "
+                f"·  λ_C={alloc['lam_core']:.2f} / λ_S={alloc['lam_satellite']:.2f}"
+            )
+        else:
+            alloc_line = f"**账户层配置（{mode_cn}）**: 上限不可判定（{'；'.join(alloc.get('missing_inputs') or [])}）"
     lines = [
         f"# 🤖 组合风险报告 — {r.as_of:%Y-%m-%d}",
         "",
         f"**风险状态**: {r.directive.state if r.directive else r.risk_state}  "
         f"·  NetLiq ${r.net_liquidation:,.0f}  ·  现金 {r.cash_pct:.0%}"
         f"（计入现金等价物后有效 {r.effective_cash_pct:.0%}）  ·  组合 beta {r.portfolio_beta}  "
-        f"·  回撤 {r.drawdown_pct}%  ·  日盈亏 {dp_txt}",
+        f"·  当前回撤 {r.drawdown_pct}%{dd_peak}  ·  日盈亏 {dp_txt}",
+        *(["", alloc_line] if alloc_line else []),
         "",
         "## 破限（硬约束）" if r.breaches else "## 破限：无 ✅",
     ]

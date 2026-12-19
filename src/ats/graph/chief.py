@@ -160,7 +160,9 @@ def chief_decide(state: ChiefDecisionState) -> dict:
         print("   (无行动 — 零决策)")
     return {"summary": result.summary, "decisions": result.decisions, "proposed_at": _now(),
             "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
-            "signal_responses": result.signal_responses}
+            "signal_responses": result.signal_responses,
+            "allocation_plan_id": result.allocation_plan_id,
+            "allocation_response": result.allocation_response}
 
 
 @decision_read("risk")
@@ -357,9 +359,11 @@ def _revision_rationale(state: ChiefDecisionState):
     """The revision's rationale: the card summary, plus — when a Chief reasoned — the full
     reasoning, option advice and an audit of the references against this round's snapshot.
     References are recorded, never enforced: a gap is noted for review, not a refusal."""
-    if not (state.chief_reasoning or state.option_actions or state.signal_responses):
+    if not (state.chief_reasoning or state.option_actions or state.signal_responses
+            or state.allocation_plan_id or state.allocation_response):
         return state.summary or ""
-    known = {item.get("projection_id") for item in state.research_snapshot.get("items") or []}
+    known = {item.get("projection_id") for item in (state.research_snapshot.get("items") or [])
+             + (state.research_snapshot.get("optional_items") or [])}
     cited: list[str] = []
     for part in ([d.references for d in state.decisions]
                  + [h.get("references") or [] for h in state.chief_reasoning.get("holdings_review") or []]
@@ -372,6 +376,10 @@ def _revision_rationale(state: ChiefDecisionState):
                 "signal_monitor_refs": state.signal_detail.get("monitor_refs", [])} if state.signal_responses else {}),
             **({"signal_gate_would_send_back": state.signal_detail["would_send_back"]}
                if state.signal_detail.get("would_send_back") else {}),
+            **({"allocation_plan_id": state.allocation_plan_id} if state.allocation_plan_id else {}),
+            **({"allocation_response": state.allocation_response} if state.allocation_response else {}),
+            **({"allocation_gate_would_send_back": state.allocation_detail["would_send_back"]}
+               if state.allocation_detail.get("would_send_back") else {}),
             "reference_audit": {
                 "unknown": sorted({r for r in cited if r not in known}),
                 "orders_without_references": [d.symbol for d in state.decisions
@@ -628,6 +636,8 @@ def chief_revise(state: ChiefDecisionState) -> dict:
                 "approved_decisions": [], "parent_revision_no": state.revision_no or None,
                 "proposed_at": _now(), "chief_reasoning": result.reasoning,
                 "option_actions": result.option_actions, "signal_responses": result.signal_responses,
+                "allocation_plan_id": result.allocation_plan_id,
+                "allocation_response": result.allocation_response,
                 "risk_notes": list(state.risk_notes)
                 + [f"chief_revise: 主理人按第 {state.risk_round} 轮风控驳回重新决策"]}
     revised: list[TradeDecision] = []
@@ -667,31 +677,76 @@ def _revise_after_signal_gate(state: ChiefDecisionState) -> dict:
     print(f"👔 chief {state.cycle_id} 按表态关口退回修订\n{result.summary}")
     return {"summary": result.summary, "decisions": result.decisions, "approved_decisions": [],
             "proposed_at": _now(), "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
-            "signal_responses": result.signal_responses, "risk_notes": notes}
+            "signal_responses": result.signal_responses,
+            "allocation_plan_id": result.allocation_plan_id,
+            "allocation_response": result.allocation_response,
+            "risk_notes": notes}
 
 
 def signal_gate(state: ChiefDecisionState) -> dict:
-    """Exit-signal response gate, between the Chief and Risk (ant-decision-integration D1).
+    """Pre-risk deterministic response & acceptance gate between Chief and Risk.
 
-    Deterministic, never rewrites the proposal, reads no model. Seeded runs (no Chief) pass through.
+    Checks two contracts:
+    1. Thesis exit-signal response (ant-decision-integration D1)
+    2. Account allocation plan acceptance/deferral (account-allocation-layer task 6.2;
+       enforced ONLY when allocation policy is in `enforce` mode and plan requires action;
+       in `shadow` mode records "would send back" without blocking).
+
+    Never rewrites the proposal and reads no model. Seeded runs (no Chief) pass through.
     """
     if not state.decide:
         return {"signal_gate_missing": []}
-    from ..decision import signal_response
+    from ..decision import allocation_response, signal_response
 
-    missing, detail = signal_response.gate(_decision_repo().store, state.research_snapshot,
-                                           state.signal_responses, [d for d in state.decisions if d.action != "hold"])
-    if not missing:
-        return {"signal_gate_missing": [], "signal_detail": detail}
-    if not signal_response.gate_enabled():
-        # record-only until the synthetic replay (task 2.3) is accepted: the revision goes on to Risk
-        log.warning("signal gate (record only) would send back %s: %s", state.cycle_id, "；".join(missing))
-        return {"signal_gate_missing": [], "signal_detail": {**detail, "would_send_back": missing},
-                "risk_notes": list(state.risk_notes) + ["signal_gate（只记录）：本会退回——" + "；".join(missing)]}
-    print("⛔ 表态关口退回：" + "；".join(missing))
-    out = {"signal_gate_missing": missing, "signal_detail": detail, "signal_rounds": state.signal_rounds + 1}
+    store = _decision_repo().store
+    active_orders = [d for d in state.decisions if d.action != "hold"]
+    notes = list(state.risk_notes)
+    blocking_missing: list[str] = []
+
+    sig_missing, sig_detail = signal_response.gate(
+        store, state.research_snapshot, state.signal_responses, active_orders
+    )
+    if sig_missing:
+        if signal_response.gate_enabled():
+            blocking_missing.extend(sig_missing)
+        else:
+            log.warning("signal gate (record only) would send back %s: %s", state.cycle_id, "；".join(sig_missing))
+            sig_detail = {**sig_detail, "would_send_back": sig_missing}
+            notes.append("signal_gate（只记录）：本会退回——" + "；".join(sig_missing))
+
+    alloc_missing, alloc_detail = allocation_response.gate(
+        store,
+        state.research_snapshot,
+        allocation_plan_id=state.allocation_plan_id,
+        allocation_response=state.allocation_response,
+        decisions=active_orders,
+    )
+    if alloc_missing:
+        if alloc_detail.get("policy_mode") == "enforce":
+            blocking_missing.extend(alloc_missing)
+        else:
+            log.warning("allocation gate (shadow mode) would send back %s: %s",
+                        state.cycle_id, "；".join(alloc_missing))
+            alloc_detail = {**alloc_detail, "would_send_back": alloc_missing}
+            notes.append("allocation_gate（影子模式只记录）：本会退回——" + "；".join(alloc_missing))
+
+    if not blocking_missing:
+        return {
+            "signal_gate_missing": [],
+            "signal_detail": sig_detail,
+            "allocation_detail": alloc_detail,
+            "risk_notes": notes,
+        }
+
+    print("⛔ 表态/承接关口退回：" + "；".join(blocking_missing))
+    out = {
+        "signal_gate_missing": blocking_missing,
+        "signal_detail": sig_detail,
+        "allocation_detail": alloc_detail,
+        "signal_rounds": state.signal_rounds + 1,
+        "risk_notes": notes,
+    }
     if state.risk_round + state.signal_rounds + 1 >= state.max_risk_rounds:
-        # the loop ends here; manual_review needs the cycle row even when Risk never ran
         _decision_repo().create_cycle(cycle_id=state.cycle_id, trigger_source=state.source,
                                       research_snapshot=state.research_snapshot or None,
                                       created_at=state.as_of.isoformat())
@@ -863,6 +918,8 @@ def boss_revise(state: ChiefDecisionState) -> dict:
     return {"summary": result.summary or state.summary, "decisions": result.decisions,
             "chief_reasoning": result.reasoning, "option_actions": result.option_actions,
             "signal_responses": result.signal_responses,
+            "allocation_plan_id": result.allocation_plan_id,
+            "allocation_response": result.allocation_response,
             "approved_decisions": [], "approval": None,
             "parent_revision_no": state.revision_no or None,
             "boss_revisions": state.boss_revisions + 1, "proposed_at": _now(),
